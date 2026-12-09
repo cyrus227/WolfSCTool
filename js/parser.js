@@ -461,22 +461,73 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
 
   const dismissedItems = (overrides && overrides.dismissedItems) || {};
   const manualBlueprints = (overrides && overrides.manualBlueprints) || {};
+  const manualItems = (overrides && Array.isArray(overrides.manualItems)) ? overrides.manualItems : [];
+  const patchRules = (overrides && Array.isArray(overrides.patchRules)) ? overrides.patchRules : [];
+
+  // Determine active patch transition rule for latestBranch (if user answered the patch prompt)
+  const latestRule = patchRules.length > 0 ? patchRules[patchRules.length - 1] : null;
+  const activeMigrationRule =
+    latestRule && latestRule.action === "migrate" && latestRule.residenceCode ? latestRule : null;
+  const activeWipeRule =
+    latestRule && latestRule.action === "wipe" ? latestRule : null;
+
+  // Collect distinct branches present in logs (ordered chronologically by endUtc)
+  const branchSeen = new Map();
+  for (const s of sessionById.values()) {
+    if (s.branch) {
+      const prevEnd = branchSeen.get(s.branch) || "";
+      if (!prevEnd || (s.endUtc && s.endUtc > prevEnd)) branchSeen.set(s.branch, s.endUtc || "");
+    }
+  }
+  const distinctBranches = Array.from(branchSeen.entries())
+    .sort((a, b) => String(a[1]).localeCompare(String(b[1])))
+    .map((e) => e[0]);
 
   // Lifecycle filtering & grouping by (itemClass + location + status)
   const groupMap = new Map();
   for (const it of itemByEntity.values()) {
     if (!it.itemClass) continue;
     if (it.status === "dropped" || it.status === "moved_out") continue;
-    if (it.status === "active" && it.lastLocationCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
-      continue;
-    }
 
     let status = it.status || "active";
     let statusReason = it.statusReason || "";
+    let locCode = it.lastLocationCode || "Unknown";
+    let sourceType = it.sourceType;
 
-    if (status === "active" && latestBranch && it.branch && it.branch.toLowerCase() !== latestBranch.toLowerCase()) {
-      status = "old_version";
-      statusReason = `舊版本紀錄 (${it.branch})`;
+    const isOlderBranch = Boolean(latestBranch && it.branch && it.branch.toLowerCase() !== latestBranch.toLowerCase());
+
+    // Patch Transition Rule handling for older-branch items
+    if (isOlderBranch) {
+      if (activeWipeRule) {
+        // Full wipe: drop every item from before the newest version (blueprints stay untouched!)
+        continue;
+      }
+      if (activeMigrationRule) {
+        // LTP Primary Residence migration:
+        // - Drop old-patch consumables & corpse-lost items
+        // - Move all other active items (including old equipped gear!) to the new Primary Residence
+        if (isConsumableClass(it.itemClass) || status === "likely_consumed" || status === "corpse_lost") {
+          continue;
+        }
+        locCode = activeMigrationRule.residenceCode;
+        status = "active";
+        statusReason = "";
+        sourceType = `改版遷移 (${it.branch} → ${latestBranch})`;
+      } else {
+        // Default behavior when no migration/wipe rule applied
+        if (status === "active" && locCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
+          continue;
+        }
+        if (status === "active") {
+          status = "old_version";
+          statusReason = `舊版本紀錄 (${it.branch})`;
+        }
+      }
+    } else {
+      // Current-branch equipped refresh: retire replaced equipped gear within current patch
+      if (status === "active" && locCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
+        continue;
+      }
     }
 
     if (status === "active" && isConsumableClass(it.itemClass)) {
@@ -489,7 +540,6 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
 
     const likelyGone = status !== "active";
     const bucket = likelyGone ? status : "active";
-    const locCode = it.lastLocationCode || "Unknown";
     const gKey = `${it.itemClass.toLowerCase()}|${locCode.toLowerCase()}|${bucket}`;
 
     const existing = groupMap.get(gKey);
@@ -497,7 +547,7 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       existing.count++;
       if (it.lastSeenUtc > existing.lastSeenUtc) {
         existing.lastSeenUtc = it.lastSeenUtc;
-        existing.sourceType = it.sourceType;
+        existing.sourceType = sourceType;
         existing.sourceFile = it.sourceFile;
       }
     } else {
@@ -510,15 +560,50 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
         category: official ? mapOfficialCategory(official.type, official.subType, it.itemClass) : (it.category || categorizeItemFallback(it.itemClass)),
         lastLocationCode: locCode,
         lastLocationName: prettyLocation(locCode),
-        sourceType: it.sourceType,
+        sourceType,
         lastSeenUtc: it.lastSeenUtc,
         sourceFile: it.sourceFile,
         count: 1,
         status,
         statusReason,
-        likelyGone
+        likelyGone,
+        isManual: false
       });
     }
+  }
+
+  // Merge user's manually added items (e.g., ship components not logged in Game.log)
+  for (const mi of manualItems) {
+    if (!mi || !mi.id) continue;
+    const isOlderManual = Boolean(latestBranch && mi.branch && mi.branch.toLowerCase() !== latestBranch.toLowerCase());
+    if (isOlderManual && activeWipeRule) continue;
+
+    let locCode = mi.locationCode || "Unknown";
+    let srcType = "手動新增";
+    if (isOlderManual && activeMigrationRule) {
+      locCode = activeMigrationRule.residenceCode;
+      srcType = `手動新增 (已遷移)`;
+    }
+
+    const gKey = `manual|${mi.id}`;
+    groupMap.set(gKey, {
+      entityId: gKey,
+      manualId: mi.id,
+      itemClass: mi.itemClass || mi.displayName || "custom",
+      displayName: mi.displayName || mi.itemClass || "未命名物品",
+      itemUuid: mi.itemUuid || "",
+      category: mi.category || "艦船組件",
+      lastLocationCode: locCode,
+      lastLocationName: prettyLocation(locCode),
+      sourceType: srcType,
+      lastSeenUtc: mi.addedUtc || new Date().toISOString(),
+      sourceFile: "manual",
+      count: Math.max(1, Number(mi.count) || 1),
+      status: "active",
+      statusReason: "",
+      likelyGone: false,
+      isManual: true
+    });
   }
 
   const finalItems = [];
@@ -653,6 +738,8 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       branch: latestBranch,
       changelist: latestChangelist,
       versionKey,
+      distinctBranches,
+      activePatchRule: latestRule,
       lastSyncUtc: syncStats.lastSyncUtc || new Date().toISOString(),
       totalFiles: syncStats.totalFiles != null ? syncStats.totalFiles : fileEntries.length,
       skippedFiles: syncStats.skippedFiles || 0,
