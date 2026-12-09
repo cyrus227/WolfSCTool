@@ -1,5 +1,5 @@
 import { db } from "./db.js";
-import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory } from "./parser.js";
+import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory, extractMainVersion } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
 import { PRIMARY_RESIDENCES, COMMON_STORAGE_LOCATIONS, prettyLocation } from "./locations.js";
 
@@ -592,10 +592,11 @@ function renderPlaytime() {
     ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">尚無遊玩紀錄</td></tr>`
     : sess.map((s) => {
         const locs = (s.locations || []).slice(0, 4).join(", ") + ((s.locations || []).length > 4 ? " ..." : "");
+        const mergeBadge = s.segmentCount > 1 ? ` <span class="pill pill-muted" style="font-size:10px;padding:1px 6px;">合併 ${s.segmentCount} 段</span>` : "";
         return `<tr>
           <td class="mono">${escapeHtml(s.startLocal)}</td>
           <td class="mono">${escapeHtml(s.endLocal)}</td>
-          <td><strong>${formatDuration(s.durationMinutes)}</strong></td>
+          <td><strong>${formatDuration(s.durationMinutes)}</strong>${mergeBadge}</td>
           <td class="mono">${escapeHtml(s.branch || "--")}</td>
           <td class="meta-sub" style="margin:0;">${escapeHtml(locs || "--")}</td>
           <td class="mono" style="color:var(--text-muted);">${escapeHtml(s.fileName)}</td>
@@ -730,14 +731,14 @@ function populateLocationDropdown(selectEl) {
 }
 
 function openPatchModal(isAuto = false) {
-  const newVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || "最新版本";
+  const newVer = extractMainVersion(DATA?.meta?.dbVersion || DATA?.meta?.branch) || "最新版本";
   const vers = DATA?.meta?.distinctDbVersions || [];
-  const prevVer = overrides.lastKnownBranch || (vers.length >= 2 ? vers[vers.length - 2] : "舊版本");
+  const prevVer = extractMainVersion(overrides.lastKnownBranch) || (vers.length >= 2 ? vers[vers.length - 2] : "舊版本");
   $("patch-modal-title").textContent = isAuto
-    ? `偵測到新遊戲資料庫版本：${newVer}`
-    : `改版遷移 / 清檔設定（目前資料庫版本：${newVer}）`;
+    ? `偵測到新遊戲版本：${newVer}`
+    : `改版遷移 / 清檔設定（目前版本：${newVer}）`;
   $("patch-modal-desc").textContent = prevVer && prevVer !== newVer
-    ? `偵測到伺服器資料庫版本由 ${prevVer} 更新至 ${newVer}。請選擇本次改版是否更換主居住地（LTP 遷移）或為完全清檔（Full Wipe）？（所有藍圖紀錄皆會完整保留）`
+    ? `偵測到遊戲主版本由 ${prevVer} 更新至 ${newVer}。請選擇本次改版是否更換主居住地（LTP 遷移）或為完全清檔（Full Wipe）？（所有藍圖紀錄皆會完整保留）`
     : `選擇將所有舊版本有效物品遷移至新的主居住地，或執行 Full Wipe 移除舊版物品（所有藍圖紀錄皆會完整保留）。`;
 
   populatePrimaryResidenceDropdown($("patch-residence-select"));
@@ -758,27 +759,31 @@ function closePatchModal() {
 }
 
 async function checkPatchTransitionPrompt() {
-  const curVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || "";
+  const curVer = extractMainVersion(DATA?.meta?.dbVersion || DATA?.meta?.branch || "");
   if (!curVer) return;
 
+  const knownVer = extractMainVersion(overrides.lastKnownBranch || "");
   const vers = DATA?.meta?.distinctDbVersions || [];
   const hasRuleForCur = (overrides.patchRules || []).some(
-    (r) => r.toBranch && r.toBranch.toLowerCase() === curVer.toLowerCase()
+    (r) => extractMainVersion(r.toBranch || "").toLowerCase() === curVer.toLowerCase()
   );
 
-  // Trigger automatically when Database Version changes compared to lastKnownBranch,
-  // OR on first sync if logs span multiple database versions and no rule has been chosen yet.
-  if (overrides.lastKnownBranch && overrides.lastKnownBranch.toLowerCase() !== curVer.toLowerCase()) {
+  // Trigger automatically ONLY when main version number (e.g. 4.10.0 -> 4.10.1) changes
+  if (knownVer && knownVer.toLowerCase() !== curVer.toLowerCase()) {
     openPatchModal(true);
     return;
   }
-  if (!overrides.lastKnownBranch) {
+  if (!knownVer) {
     if (vers.length >= 2 && !hasRuleForCur) {
       openPatchModal(true);
     } else {
       overrides.lastKnownBranch = curVer;
       await saveOverrides();
     }
+  } else if (overrides.lastKnownBranch !== curVer) {
+    // Silently normalize old format (e.g. sc-alpha-4.10.0-13165946 -> 4.10.0)
+    overrides.lastKnownBranch = curVer;
+    await saveOverrides();
   }
 }
 
