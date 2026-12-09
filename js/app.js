@@ -1,0 +1,728 @@
+import { db } from "./db.js";
+import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData } from "./parser.js";
+import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
+
+let DATA = null;
+let dirHandle = null;
+let autoWatchTimer = null;
+let isSyncing = false;
+let lastGameLogSig = "";
+let lastBackupCount = -1;
+
+let overrides = { manualBlueprints: {}, dismissedItems: {} };
+let cachedFileEntries = [];
+let bpCatalog = null;
+let itemCatalog = null;
+
+let activeTab = "blueprints";
+let globalSearch = "";
+let bpStatusFilter = "all";
+let bpCategoryFilter = "all";
+let bpVisibleLimit = 200;
+let itemLocationFilter = "all";
+let itemCategoryFilter = "all";
+let showLikelyGone = false;
+let itemVisibleLimit = 200;
+
+const $ = (id) => document.getElementById(id);
+const supportsFsApi = typeof window.showDirectoryPicker === "function";
+
+function showToast(msg, type = "ok") {
+  const el = $("toast");
+  el.textContent = msg;
+  el.className = "toast " + type;
+  el.classList.remove("hidden");
+}
+
+function formatIsoToLocal(iso) {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function formatDuration(mins) {
+  const m = Math.round(mins || 0);
+  if (m < 60) return `${m} 分鐘`;
+  return `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+async function saveOverrides() {
+  await db.saveMeta("overrides", overrides);
+}
+
+function rebuildAndRender(syncStats) {
+  DATA = buildDashboardData(cachedFileEntries, bpCatalog, itemCatalog, overrides, syncStats || {});
+  renderAll();
+}
+
+function updateConnectionUi(state, folderName = "") {
+  const badge = $("watch-badge");
+  const banner = $("connect-banner");
+  const btnConn = $("btn-connect");
+  const btnSync = $("btn-sync");
+  const btnFull = $("btn-full-rescan");
+  const watchWrap = $("auto-watch-wrap");
+
+  if (state === "connected") {
+    const watching = $("toggle-auto-watch").checked;
+    badge.textContent = watching ? `● 已連線 ${folderName}（自動監控中）` : `● 已連線 ${folderName}`;
+    badge.className = "pill pill-green";
+    banner.classList.add("hidden");
+    btnConn.textContent = "切換資料夾";
+    btnConn.className = "btn btn-secondary";
+    btnSync.classList.remove("hidden");
+    btnFull.classList.remove("hidden");
+    watchWrap.classList.remove("hidden");
+  } else if (state === "needs-permission") {
+    badge.textContent = `待授權：${folderName}`;
+    badge.className = "pill pill-amber";
+    banner.classList.remove("hidden");
+    $("connect-banner-title").textContent = `已記住先前的資料夾（${folderName}）`;
+    $("connect-banner-desc").innerHTML = "瀏覽器安全規定每次重新開啟分頁需點擊一次以恢復讀取權限。點擊右側按鈕即可立刻同步最新 <code>Game.log</code> 並啟用 60 秒自動監控。";
+    $("btn-banner-action").textContent = "恢復資料夾連線並同步";
+    btnConn.textContent = "恢復資料夾連線";
+    btnConn.className = "btn btn-primary";
+    btnSync.classList.add("hidden");
+    btnFull.classList.add("hidden");
+    watchWrap.classList.add("hidden");
+  } else {
+    badge.textContent = cachedFileEntries.length > 0 ? "離線快取模式" : "未連線資料夾";
+    badge.className = "pill pill-muted";
+    if (cachedFileEntries.length === 0) {
+      banner.classList.remove("hidden");
+      $("connect-banner-title").textContent = "尚未連線 Star Citizen LIVE 資料夾";
+      $("connect-banner-desc").innerHTML = supportsFsApi
+        ? "請點擊右側按鈕選擇你的 <code>StarCitizen\\LIVE</code> 資料夾（包含 <code>Game.log</code> 與 <code>logbackups</code>）。檔案只會在本機瀏覽器解析並快取於 IndexedDB，完全不會上傳。"
+        : "目前瀏覽器不支援自動資料夾監控（建議使用 Chrome / Edge），但你仍可點擊右側按鈕直接選取 <code>LIVE</code> 資料夾匯入所有 log！";
+      $("btn-banner-action").textContent = supportsFsApi ? "選擇 LIVE 資料夾" : "匯入 LIVE 資料夾";
+    } else {
+      banner.classList.add("hidden");
+    }
+    btnConn.textContent = supportsFsApi ? "選擇 LIVE 資料夾" : "匯入 LIVE 資料夾";
+    btnConn.className = "btn btn-primary";
+    btnSync.classList.add("hidden");
+    btnFull.classList.add("hidden");
+    watchWrap.classList.add("hidden");
+  }
+}
+
+async function collectFilesFromHandle(handle) {
+  const files = [];
+  // 1. Game.log in root
+  try {
+    const gameLogHandle = await handle.getFileHandle("Game.log");
+    const f = await gameLogHandle.getFile();
+    files.push({ file: f, isLive: true });
+  } catch {}
+
+  // 2. logbackups/*.log
+  try {
+    const backupsDir = await handle.getDirectoryHandle("logbackups");
+    for await (const [name, entry] of backupsDir.entries()) {
+      if (entry.kind === "file" && name.toLowerCase().endsWith(".log") && !name.toLowerCase().startsWith("psocachegen")) {
+        try {
+          const f = await entry.getFile();
+          files.push({ file: f, isLive: false });
+        } catch {}
+      }
+    }
+  } catch {}
+
+  // Fallback: if user directly picked logbackups folder or single folder with .log files
+  if (files.length === 0) {
+    for await (const [name, entry] of handle.entries()) {
+      if (entry.kind === "file" && name.toLowerCase().endsWith(".log") && !name.toLowerCase().startsWith("psocachegen")) {
+        try {
+          const f = await entry.getFile();
+          files.push({ file: f, isLive: name.toLowerCase() === "game.log" });
+        } catch {}
+      }
+    }
+  }
+  return files;
+}
+
+async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs = false, silent = false } = {}) {
+  if (isSyncing) return;
+  isSyncing = true;
+  $("btn-sync").disabled = true;
+  $("btn-full-rescan").disabled = true;
+
+  const t0 = performance.now();
+  try {
+    if (fullRescan) {
+      await db.clearFileCache();
+      cachedFileEntries = [];
+    }
+
+    const cacheMap = new Map(cachedFileEntries.map((e) => [e.fileName.toLowerCase(), e]));
+    let skipped = 0;
+    let newlyParsed = 0;
+    const total = fileDescriptors.length;
+
+    for (let i = 0; i < total; i++) {
+      const { file, isLive } = fileDescriptors[i];
+      const key = file.name.toLowerCase();
+      const existing = cacheMap.get(key);
+
+      if (
+        !isLive &&
+        !fullRescan &&
+        existing &&
+        existing.schemaVersion === SCHEMA_VERSION &&
+        existing.size === file.size &&
+        existing.lastModified === file.lastModified
+      ) {
+        skipped++;
+        continue;
+      }
+
+      if (!silent && (newlyParsed % 5 === 0 || total > 10)) {
+        showToast(`正在解析 Log（${i + 1} / ${total}）：${file.name}...`, "warn");
+      }
+
+      const parsed = await parseSingleLogFile(file);
+      await db.putFileCache(parsed);
+      cacheMap.set(key, parsed);
+      newlyParsed++;
+    }
+
+    cachedFileEntries = Array.from(cacheMap.values());
+
+    // Update live file signature for smart auto-watch
+    const liveDesc = fileDescriptors.find((d) => d.isLive);
+    if (liveDesc) lastGameLogSig = `${liveDesc.file.size}_${liveDesc.file.lastModified}`;
+    lastBackupCount = fileDescriptors.length;
+
+    // Detect versionKey and ensure catalogs cached for that version
+    const tmpDash = buildDashboardData(cachedFileEntries, bpCatalog, itemCatalog, overrides, {});
+    const vKey = tmpDash.meta.versionKey;
+    const catRes = await loadOrFetchCatalogs(vKey, forceCatalogs);
+    bpCatalog = catRes.bpCatalog;
+    itemCatalog = catRes.itemCatalog;
+
+    const stats = {
+      lastSyncUtc: new Date().toISOString(),
+      totalFiles: total,
+      skippedFiles: skipped,
+      newlyParsedFiles: newlyParsed
+    };
+    await db.saveMeta("lastSyncStats", stats);
+    rebuildAndRender(stats);
+
+    const sec = ((performance.now() - t0) / 1000).toFixed(2);
+    if (!silent || newlyParsed > 0) {
+      showToast(
+        `同步完成（${sec} 秒）：共 ${total} 份 log（略過 ${skipped} 份舊備份、解析 ${newlyParsed} 份）｜藍圖目錄 ${bpCatalog ? bpCatalog.count : 0} 筆｜物品表 ${itemCatalog ? itemCatalog.count : 0} 筆`,
+        "ok"
+      );
+    }
+  } catch (err) {
+    showToast("同步失敗：" + err.message, "err");
+  } finally {
+    isSyncing = false;
+    $("btn-sync").disabled = false;
+    $("btn-full-rescan").disabled = false;
+  }
+}
+
+async function syncFromConnectedHandle(opts = {}) {
+  if (!dirHandle) return;
+  const files = await collectFilesFromHandle(dirHandle);
+  if (files.length === 0) {
+    showToast("在所選資料夾內找不到 Game.log 或 logbackups/*.log，請確認選擇的是 StarCitizen\\LIVE 資料夾。", "warn");
+    return;
+  }
+  await syncFileList(files, opts);
+}
+
+async function autoWatchTick() {
+  if (!dirHandle || isSyncing || !$("toggle-auto-watch").checked) return;
+  try {
+    const files = await collectFilesFromHandle(dirHandle);
+    const liveDesc = files.find((d) => d.isLive);
+    const curSig = liveDesc ? `${liveDesc.file.size}_${liveDesc.file.lastModified}` : "";
+    if (curSig !== lastGameLogSig || files.length !== lastBackupCount) {
+      await syncFileList(files, { silent: true });
+    }
+  } catch {
+    // Permission may have been revoked; stop timer silently
+  }
+}
+
+function startAutoWatch() {
+  stopAutoWatch();
+  if ($("toggle-auto-watch").checked && dirHandle) {
+    autoWatchTimer = setInterval(autoWatchTick, 60000);
+  }
+  if (dirHandle) updateConnectionUi("connected", dirHandle.name);
+}
+
+function stopAutoWatch() {
+  if (autoWatchTimer) {
+    clearInterval(autoWatchTimer);
+    autoWatchTimer = null;
+  }
+}
+
+async function connectDirectory(pickNew = false) {
+  if (!supportsFsApi) {
+    $("dir-fallback-input").click();
+    return;
+  }
+  try {
+    if (!pickNew && dirHandle) {
+      const perm = await dirHandle.requestPermission({ mode: "read" });
+      if (perm === "granted") {
+        updateConnectionUi("connected", dirHandle.name);
+        await syncFromConnectedHandle();
+        startAutoWatch();
+        return;
+      }
+    }
+    const picked = await window.showDirectoryPicker({ id: "sc-live-dir", mode: "read" });
+    dirHandle = picked;
+    await db.saveHandle(dirHandle);
+    updateConnectionUi("connected", dirHandle.name);
+    await syncFromConnectedHandle();
+    startAutoWatch();
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    showToast("無法存取資料夾：" + err.message, "err");
+  }
+}
+
+// ---------- Rendering ----------
+function renderHeaderAndKpi() {
+  const m = DATA.meta;
+  $("meta-version").textContent = m.branch ? `${m.branch} (${m.changelist})` : "尚未載入 Log";
+  $("meta-char").textContent = m.character ? `角色：${m.character}` : "角色：--";
+  $("meta-sync").textContent = m.totalFiles > 0
+    ? `上次同步：${formatIsoToLocal(m.lastSyncUtc)} · 共 ${m.totalFiles} 份 log（略過 ${m.skippedFiles} 份舊備份、解析 ${m.newlyParsedFiles} 份）· 本機 IndexedDB`
+    : "所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路";
+
+  const bpFound = DATA.blueprints.foundCount;
+  const bpTotal = DATA.blueprints.totalCount;
+  const pct = bpTotal > 0 ? ((bpFound / bpTotal) * 100).toFixed(1) : "0.0";
+  $("kpi-bp-found").textContent = bpFound;
+  $("kpi-bp-total").textContent = bpTotal;
+  $("kpi-bp-pct").textContent = `${pct}% 完成度`;
+  $("tab-badge-bp").textContent = `${bpFound}/${bpTotal}`;
+  $("bp-progress-fill").style.width = `${pct}%`;
+
+  const catMeta = m.catalog || {};
+  $("bp-catalog-info").textContent = `目錄來源：${catMeta.sourceName || "尚未載入"} · 快取版本：${catMeta.versionKey || "--"} · 更新時間：${formatIsoToLocal(catMeta.fetchedUtc)}`;
+
+  const itemCatMeta = m.itemCatalog || {};
+  $("item-catalog-info").textContent = `名稱對照表：${itemCatMeta.count || 0} 筆（版本：${itemCatMeta.versionKey || "--"}）· 僅追蹤曾裝備或互動過的物品`;
+
+  const activeOnly = DATA.items.list.filter((x) => !x.likelyGone);
+  const locSet = new Set(activeOnly.map((x) => x.lastLocationCode));
+  $("kpi-items-count").textContent = DATA.items.activeCount;
+  $("kpi-items-locs").textContent = `分佈於 ${locSet.size} 個地點（另有 ${DATA.items.likelyGoneCount} 組疑似消耗/遺落）`;
+  $("tab-badge-items").textContent = DATA.items.activeCount;
+  $("toggle-likely-gone-text").textContent = `顯示疑似已遺失 / 消耗 (${DATA.items.likelyGoneCount})`;
+
+  const pt = DATA.playtime;
+  $("kpi-play-hours").textContent = pt.totalHours;
+  $("kpi-play-sessions").textContent = `共 ${pt.sessionCount} 場次`;
+  $("kpi-play-avg").textContent = Math.round(pt.avgMinutes);
+  $("kpi-play-longest").textContent = `最長 ${formatDuration(pt.longestMinutes)}`;
+
+  const restoreBtn = $("btn-restore-items");
+  if (DATA.items.dismissedCount > 0) {
+    restoreBtn.textContent = `還原已刪除項目 (${DATA.items.dismissedCount})`;
+    restoreBtn.classList.remove("hidden");
+  } else {
+    restoreBtn.classList.add("hidden");
+  }
+}
+
+function populateFilterSelects() {
+  const bpCats = Array.from(new Set(DATA.blueprints.list.map((b) => b.category || "未分類"))).sort();
+  const bpSel = $("bp-category-select");
+  bpSel.innerHTML = `<option value="all">全部分類 (${bpCats.length})</option>` +
+    bpCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  bpSel.value = bpCats.includes(bpCategoryFilter) ? bpCategoryFilter : "all";
+  bpCategoryFilter = bpSel.value;
+
+  const pool = DATA.items.list.filter((x) => showLikelyGone || !x.likelyGone);
+  const locCounts = new Map();
+  for (const it of pool) {
+    const code = it.lastLocationCode || "Unknown";
+    const cur = locCounts.get(code) || { code, name: it.lastLocationName || code, count: 0 };
+    cur.count++;
+    locCounts.set(code, cur);
+  }
+  const locs = Array.from(locCounts.values()).sort((a, b) => b.count - a.count);
+
+  const locSel = $("item-location-select");
+  locSel.innerHTML = `<option value="all">全部地點 (${locs.length})</option>` +
+    locs.map((l) => `<option value="${escapeHtml(l.code)}">${escapeHtml(l.name)} (${l.count})</option>`).join("");
+  locSel.value = locCounts.has(itemLocationFilter) ? itemLocationFilter : "all";
+  itemLocationFilter = locSel.value;
+
+  const chipBar = $("item-location-chips");
+  chipBar.innerHTML =
+    `<button class="loc-chip ${itemLocationFilter === "all" ? "active" : ""}" data-loc="all">全部地點 <span class="cnt">${pool.length}</span></button>` +
+    locs.slice(0, 10).map((l) =>
+      `<button class="loc-chip ${itemLocationFilter === l.code ? "active" : ""}" data-loc="${escapeHtml(l.code)}" title="${escapeHtml(l.code)}">${escapeHtml(l.name)} <span class="cnt">${l.count}</span></button>`
+    ).join("");
+
+  chipBar.querySelectorAll(".loc-chip").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      itemLocationFilter = btn.dataset.loc;
+      $("item-location-select").value = itemLocationFilter;
+      itemVisibleLimit = 200;
+      populateFilterSelects();
+      renderItems();
+    });
+  });
+
+  const itemCats = Array.from(new Set(DATA.items.list.map((i) => i.category || "其他"))).sort();
+  const icSel = $("item-category-select");
+  icSel.innerHTML = `<option value="all">全部類型</option>` +
+    itemCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  icSel.value = itemCats.includes(itemCategoryFilter) ? itemCategoryFilter : "all";
+  itemCategoryFilter = icSel.value;
+}
+
+function renderBlueprints() {
+  const q = globalSearch.trim().toLowerCase();
+  const filtered = DATA.blueprints.list.filter((b) => {
+    if (bpStatusFilter === "found" && !b.found) return false;
+    if (bpStatusFilter === "missing" && b.found) return false;
+    if (bpStatusFilter === "log" && b.foundSource !== "log") return false;
+    if (bpStatusFilter === "manual" && b.foundSource !== "manual") return false;
+    if (bpCategoryFilter !== "all" && (b.category || "未分類") !== bpCategoryFilter) return false;
+    if (q && !`${b.name} ${b.category} ${b.subCategory}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => (a.found !== b.found ? (a.found ? -1 : 1) : a.name.localeCompare(b.name)));
+  const slice = filtered.slice(0, bpVisibleLimit);
+  const tbody = $("bp-tbody");
+
+  if (slice.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:28px;">沒有符合條件的藍圖</td></tr>`;
+  } else {
+    tbody.innerHTML = slice.map((b) => {
+      let badge = `<span class="pill pill-muted">未取得</span>`;
+      if (b.foundSource === "log") badge = `<span class="pill pill-green">✓ Log 取得</span>`;
+      else if (b.foundSource === "manual") badge = `<span class="pill pill-amber">✓ 手動補記</span>`;
+      else if (b.found) badge = `<span class="pill pill-green">✓ 已取得</span>`;
+
+      const cstoneBtn = b.outputUuid
+        ? `<a class="cstone-link" href="https://finder.cstone.space/Search/${encodeURIComponent(b.outputUuid)}" target="_blank" rel="noopener noreferrer" title="在 Cornerstone Item Finder 開啟">cstone ↗</a>`
+        : "";
+
+      return `<tr>
+        <td><input type="checkbox" class="bp-checkbox" data-norm="${escapeHtml(b.normalizedName)}" ${b.found ? "checked" : ""} /></td>
+        <td>
+          <div class="name-row"><strong>${escapeHtml(b.name)}</strong>${cstoneBtn}</div>
+          ${b.subCategory ? `<span class="sub-code">${escapeHtml(b.subCategory)}</span>` : ""}
+        </td>
+        <td>${escapeHtml(b.category || "未分類")}</td>
+        <td>${badge}</td>
+        <td class="mono">${b.foundAtUtc ? formatIsoToLocal(b.foundAtUtc) : "--"}</td>
+      </tr>`;
+    }).join("");
+  }
+
+  tbody.querySelectorAll(".bp-checkbox").forEach((cb) => {
+    cb.addEventListener("change", async () => {
+      const norm = cb.dataset.norm;
+      const found = cb.checked;
+      overrides.manualBlueprints[norm] = { found, updatedUtc: new Date().toISOString() };
+      await saveOverrides();
+      rebuildAndRender(await db.getMeta("lastSyncStats"));
+    });
+  });
+
+  const footer = $("bp-footer");
+  if (filtered.length > slice.length) {
+    footer.innerHTML = `<span>顯示 ${slice.length} / ${filtered.length} 筆</span><button id="bp-more" class="btn btn-secondary btn-sm">載入更多</button>`;
+    $("bp-more").addEventListener("click", () => { bpVisibleLimit += 200; renderBlueprints(); });
+  } else {
+    footer.innerHTML = `<span>共 ${filtered.length} 筆結果</span>`;
+  }
+}
+
+function renderItems() {
+  const q = globalSearch.trim().toLowerCase();
+  const filtered = DATA.items.list.filter((it) => {
+    if (!showLikelyGone && it.likelyGone) return false;
+    if (itemLocationFilter !== "all" && it.lastLocationCode !== itemLocationFilter) return false;
+    if (itemCategoryFilter !== "all" && (it.category || "其他") !== itemCategoryFilter) return false;
+    if (q && !`${it.displayName} ${it.itemClass} ${it.lastLocationName} ${it.lastLocationCode} ${it.category} ${it.statusReason || ""}`.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  filtered.sort((a, b) => (Boolean(a.likelyGone) !== Boolean(b.likelyGone) ? (a.likelyGone ? 1 : -1) : String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || ""))));
+  $("item-filter-count").textContent = `篩選結果：${filtered.length} 組`;
+
+  const slice = filtered.slice(0, itemVisibleLimit);
+  const tbody = $("items-tbody");
+
+  if (slice.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:28px;">沒有符合條件的物品</td></tr>`;
+  } else {
+    tbody.innerHTML = slice.map((it) => {
+      const locClass = it.lastLocationCode === "Equipped" ? "pill-indigo" : "pill-muted";
+      const cstoneBtn = it.itemUuid
+        ? `<a class="cstone-link" href="https://finder.cstone.space/Search/${encodeURIComponent(it.itemUuid)}" target="_blank" rel="noopener noreferrer" title="在 Cornerstone Item Finder 開啟">cstone ↗</a>`
+        : "";
+      const qtyBadge = it.count > 1 ? `<span class="qty-badge">× ${it.count}</span>` : "";
+      const goneBadge = it.likelyGone && it.statusReason ? `<span class="pill pill-amber" style="margin-top:4px;">${escapeHtml(it.statusReason)}</span>` : "";
+      return `<tr class="${it.likelyGone ? "row-gone" : ""}">
+        <td>
+          <div class="name-row"><strong>${escapeHtml(it.displayName)}</strong>${qtyBadge}${cstoneBtn}</div>
+          <span class="sub-code">${escapeHtml(it.itemClass)}</span>
+          ${goneBadge}
+        </td>
+        <td><span class="pill pill-muted">${escapeHtml(it.category || "其他")}</span></td>
+        <td><span class="pill ${locClass}" title="${escapeHtml(it.lastLocationCode)}">${escapeHtml(it.lastLocationName)}</span></td>
+        <td class="mono">${escapeHtml(it.sourceType)}</td>
+        <td class="mono">${formatIsoToLocal(it.lastSeenUtc)}</td>
+        <td><button class="btn-danger-ghost btn-dismiss" data-eid="${escapeHtml(it.entityId)}">刪除</button></td>
+      </tr>`;
+    }).join("");
+  }
+
+  tbody.querySelectorAll(".btn-dismiss").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      overrides.dismissedItems[btn.dataset.eid] = new Date().toISOString();
+      await saveOverrides();
+      rebuildAndRender(await db.getMeta("lastSyncStats"));
+    });
+  });
+
+  const footer = $("items-footer");
+  if (filtered.length > slice.length) {
+    footer.innerHTML = `<span>顯示 ${slice.length} / ${filtered.length} 組</span><button id="items-more" class="btn btn-secondary btn-sm">載入更多</button>`;
+    $("items-more").addEventListener("click", () => { itemVisibleLimit += 200; renderItems(); });
+  } else {
+    footer.innerHTML = `<span>共 ${filtered.length} 組物品</span>`;
+  }
+}
+
+function renderPlaytime() {
+  const pt = DATA.playtime;
+  const days = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
+  const hm = pt.heatmap || [];
+  let maxVal = 0;
+  for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) if ((hm[d]?.[h] || 0) > maxVal) maxVal = hm[d][h];
+
+  let html = `<div class="hm-grid"><div></div>`;
+  for (let h = 0; h < 24; h++) html += `<div class="hm-hour-label">${String(h).padStart(2, "0")}</div>`;
+  for (let d = 0; d < 7; d++) {
+    html += `<div class="hm-day-label">${days[d]}</div>`;
+    for (let h = 0; h < 24; h++) {
+      const val = hm[d]?.[h] || 0;
+      let lvl = "l0";
+      if (val > 0 && maxVal > 0) {
+        const r = val / maxVal;
+        lvl = r > 0.75 ? "l4" : r > 0.5 ? "l3" : r > 0.25 ? "l2" : "l1";
+      }
+      html += `<div class="hm-cell ${lvl}" title="${days[d]} ${String(h).padStart(2, "0")}:00–${String(h).padStart(2, "0")}:59 · 累積 ${Math.round(val)} 分鐘"></div>`;
+    }
+  }
+  $("heatmap-container").innerHTML = html + `</div>`;
+
+  const wk = pt.weekly || [];
+  const maxWk = Math.max(1, ...wk.map((w) => w.minutes || 0));
+  $("weekly-chart").innerHTML = wk.length === 0
+    ? `<div class="meta-sub">尚無遊玩紀錄</div>`
+    : wk.map((w) => {
+        const pct = Math.max(2, Math.round((w.minutes / maxWk) * 100));
+        const hrs = (w.minutes / 60).toFixed(1);
+        return `<div class="wk-row" title="${w.weekStart} 該週共 ${w.sessions} 場次、${hrs} 小時">
+          <span class="wk-label">${escapeHtml(w.label)}</span>
+          <div class="wk-track"><div class="wk-bar" style="width:${pct}%"></div></div>
+          <span class="wk-val">${hrs} 小時</span>
+        </div>`;
+      }).join("");
+
+  const sess = pt.sessions || [];
+  $("sessions-tbody").innerHTML = sess.length === 0
+    ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">尚無遊玩紀錄</td></tr>`
+    : sess.map((s) => {
+        const locs = (s.locations || []).slice(0, 4).join(", ") + ((s.locations || []).length > 4 ? " ..." : "");
+        return `<tr>
+          <td class="mono">${escapeHtml(s.startLocal)}</td>
+          <td class="mono">${escapeHtml(s.endLocal)}</td>
+          <td><strong>${formatDuration(s.durationMinutes)}</strong></td>
+          <td class="mono">${escapeHtml(s.branch || "--")}</td>
+          <td class="meta-sub" style="margin:0;">${escapeHtml(locs || "--")}</td>
+          <td class="mono" style="color:var(--text-muted);">${escapeHtml(s.fileName)}</td>
+        </tr>`;
+      }).join("");
+}
+
+function renderAll() {
+  renderHeaderAndKpi();
+  populateFilterSelects();
+  renderBlueprints();
+  renderItems();
+  renderPlaytime();
+}
+
+// ---------- Event Listeners ----------
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    activeTab = btn.dataset.tab;
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${activeTab}`));
+  });
+});
+
+$("global-search").addEventListener("input", (e) => {
+  globalSearch = e.target.value;
+  bpVisibleLimit = 200;
+  itemVisibleLimit = 200;
+  renderBlueprints();
+  renderItems();
+});
+
+$("bp-status-pills").querySelectorAll(".filter-pill").forEach((p) => {
+  p.addEventListener("click", () => {
+    bpStatusFilter = p.dataset.status;
+    $("bp-status-pills").querySelectorAll(".filter-pill").forEach((x) => x.classList.toggle("active", x === p));
+    bpVisibleLimit = 200;
+    renderBlueprints();
+  });
+});
+
+$("bp-category-select").addEventListener("change", (e) => { bpCategoryFilter = e.target.value; bpVisibleLimit = 200; renderBlueprints(); });
+$("item-location-select").addEventListener("change", (e) => { itemLocationFilter = e.target.value; itemVisibleLimit = 200; populateFilterSelects(); renderItems(); });
+$("item-category-select").addEventListener("change", (e) => { itemCategoryFilter = e.target.value; itemVisibleLimit = 200; renderItems(); });
+$("toggle-likely-gone").addEventListener("change", (e) => { showLikelyGone = e.target.checked; itemVisibleLimit = 200; populateFilterSelects(); renderItems(); });
+
+$("btn-connect").addEventListener("click", () => connectDirectory(Boolean(dirHandle && $("btn-sync").classList.contains("hidden") === false)));
+$("btn-banner-action").addEventListener("click", () => connectDirectory(false));
+$("btn-sync").addEventListener("click", () => syncFromConnectedHandle());
+$("btn-full-rescan").addEventListener("click", () => syncFromConnectedHandle({ fullRescan: true }));
+$("toggle-auto-watch").addEventListener("change", async (e) => {
+  await db.saveMeta("autoWatch", e.target.checked);
+  if (e.target.checked) startAutoWatch();
+  else { stopAutoWatch(); if (dirHandle) updateConnectionUi("connected", dirHandle.name); }
+});
+
+$("dir-fallback-input").addEventListener("change", async (e) => {
+  const files = Array.from(e.target.files || [])
+    .filter((f) => f.name.toLowerCase().endsWith(".log") && !f.name.toLowerCase().startsWith("psocachegen"))
+    .map((f) => ({ file: f, isLive: f.name.toLowerCase() === "game.log" }));
+  if (files.length > 0) await syncFileList(files);
+  e.target.value = "";
+});
+
+$("btn-force-catalogs").addEventListener("click", async () => {
+  showToast("正在重新抓取最新藍圖與物品目錄...", "warn");
+  const vKey = DATA?.meta?.versionKey || "latest";
+  const res = await loadOrFetchCatalogs(vKey, true);
+  bpCatalog = res.bpCatalog;
+  itemCatalog = res.itemCatalog;
+  rebuildAndRender(await db.getMeta("lastSyncStats"));
+  showToast(`目錄已更新：藍圖 ${bpCatalog?.count || 0} 筆、物品表 ${itemCatalog?.count || 0} 筆`, "ok");
+});
+
+$("btn-import-bp").addEventListener("click", () => $("file-import-bp").click());
+$("file-import-bp").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    bpCatalog = await importCustomBlueprints(await f.text(), DATA?.meta?.versionKey);
+    rebuildAndRender(await db.getMeta("lastSyncStats"));
+    showToast(`已成功匯入 ${bpCatalog.count} 張藍圖！`, "ok");
+  } catch (err) {
+    showToast("匯入失敗：" + err.message, "err");
+  } finally { e.target.value = ""; }
+});
+
+$("btn-restore-items").addEventListener("click", async () => {
+  overrides.dismissedItems = {};
+  await saveOverrides();
+  rebuildAndRender(await db.getMeta("lastSyncStats"));
+  showToast("已還原所有隱藏的物品紀錄。", "ok");
+});
+
+// Export / Import personal overrides backup
+$("btn-export-backup").addEventListener("click", () => {
+  const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), overrides }, null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `wolfsctool-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+  showToast("已匯出個人手動標記與隱藏設定備份。", "ok");
+});
+
+$("btn-import-backup").addEventListener("click", () => $("file-import-backup").click());
+$("file-import-backup").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  try {
+    const parsed = JSON.parse(await f.text());
+    const ov = parsed.overrides || parsed;
+    overrides = {
+      manualBlueprints: ov.manualBlueprints || {},
+      dismissedItems: ov.dismissedItems || {}
+    };
+    await saveOverrides();
+    rebuildAndRender(await db.getMeta("lastSyncStats"));
+    showToast("已成功匯入個人設定備份！", "ok");
+  } catch (err) {
+    showToast("匯入備份失敗：" + err.message, "err");
+  } finally { e.target.value = ""; }
+});
+
+// ---------- Boot ----------
+async function init() {
+  const savedOv = await db.getMeta("overrides");
+  if (savedOv) overrides = { manualBlueprints: savedOv.manualBlueprints || {}, dismissedItems: savedOv.dismissedItems || {} };
+  const savedAutoWatch = await db.getMeta("autoWatch");
+  if (typeof savedAutoWatch === "boolean") $("toggle-auto-watch").checked = savedAutoWatch;
+
+  cachedFileEntries = await db.getAllFileCache();
+  const lastStats = (await db.getMeta("lastSyncStats")) || {};
+
+  // Load catalogs (from IndexedDB or static ./catalogs/*.json)
+  const tmpDash = buildDashboardData(cachedFileEntries, null, null, overrides, lastStats);
+  const catRes = await loadOrFetchCatalogs(tmpDash.meta.versionKey, false);
+  bpCatalog = catRes.bpCatalog;
+  itemCatalog = catRes.itemCatalog;
+
+  rebuildAndRender(lastStats);
+
+  // Check previously saved directory handle
+  if (supportsFsApi) {
+    try {
+      const savedHandle = await db.getHandle();
+      if (savedHandle) {
+        dirHandle = savedHandle;
+        const perm = await dirHandle.queryPermission({ mode: "read" });
+        if (perm === "granted") {
+          updateConnectionUi("connected", dirHandle.name);
+          await syncFromConnectedHandle({ silent: true });
+          startAutoWatch();
+          return;
+        }
+        updateConnectionUi("needs-permission", dirHandle.name);
+        return;
+      }
+    } catch {}
+  }
+  updateConnectionUi("disconnected");
+}
+
+init();
