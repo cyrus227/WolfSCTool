@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WolfSCTool — Star Citizen 資產、藍圖與遊玩時間儀表板</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand-row">
+          <h1 class="brand-title">WolfSCTool</h1>
+          <span id="meta-version" class="pill pill-indigo">尚未載入 Log</span>
+          <span id="meta-char" class="pill pill-muted">--</span>
+          <span id="watch-badge" class="pill pill-muted">未連線資料夾</span>
+        </div>
+        <div id="meta-sync" class="meta-sub">所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路</div>
+      </div>
+      <div class="topbar-actions">
+        <div class="search-wrap">
+          <input id="global-search" type="search" placeholder="搜尋藍圖、物品、地點..." autocomplete="off" />
+        </div>
+        <button id="btn-connect" class="btn btn-primary" title="選擇 D:\RSI\Game\StarCitizen\LIVE 資料夾">
+          選擇 LIVE 資料夾
+        </button>
+        <input id="dir-fallback-input" type="file" webkitdirectory directory multiple class="hidden" />
+        <button id="btn-sync" class="btn btn-secondary hidden" title="增量掃描新 log 與即時 Game.log">
+          ↻ 立即更新
+        </button>
+        <label id="auto-watch-wrap" class="toggle-label hidden" title="每 60 秒自動檢查 Game.log 與 logbackups 是否有更新">
+          <input id="toggle-auto-watch" type="checkbox" checked />
+          <span>自動監控 (60s)</span>
+        </label>
+        <button id="btn-export-backup" class="btn btn-secondary btn-sm" title="匯出個人手動勾選與隱藏設定備份">匯出備份</button>
+        <button id="btn-import-backup" class="btn btn-secondary btn-sm" title="匯入個人設定備份 JSON">匯入備份</button>
+        <input id="file-import-backup" type="file" accept=".json" class="hidden" />
+      </div>
+    </header>
+
+    <!-- Onboarding Banner (shown when no logs loaded yet or handle needs reconnect) -->
+    <div id="connect-banner" class="connect-banner hidden">
+      <div class="connect-banner-text">
+        <strong id="connect-banner-title">尚未連線 Star Citizen LIVE 資料夾</strong>
+        <p id="connect-banner-desc">請點擊右側按鈕選擇你的 <code>StarCitizen\LIVE</code> 資料夾（包含 <code>Game.log</code> 與 <code>logbackups</code>）。檔案只會在本機瀏覽器解析並快取於 IndexedDB，完全不會上傳。</p>
+      </div>
+      <div class="connect-banner-actions">
+        <button id="btn-banner-action" class="btn btn-primary">選擇 LIVE 資料夾</button>
+      </div>
+    </div>
+
+    <!-- Toast Banner -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Summary KPI Strip -->
+    <section class="kpi-grid">
+      <div class="card kpi-card">
+        <div class="kpi-label">已取得藍圖</div>
+        <div class="kpi-value"><span id="kpi-bp-found">0</span> <span class="kpi-unit">/ <span id="kpi-bp-total">0</span></span></div>
+        <div class="kpi-sub" id="kpi-bp-pct">0% 完成度</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">追蹤物品（有效組數）</div>
+        <div class="kpi-value"><span id="kpi-items-count">0</span> <span class="kpi-unit">組</span></div>
+        <div class="kpi-sub" id="kpi-items-locs">分佈於 0 個地點</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">總遊玩時數</div>
+        <div class="kpi-value"><span id="kpi-play-hours">0</span> <span class="kpi-unit">小時</span></div>
+        <div class="kpi-sub" id="kpi-play-sessions">共 0 場次</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">平均 / 最長單次</div>
+        <div class="kpi-value"><span id="kpi-play-avg">0</span> <span class="kpi-unit">分鐘</span></div>
+        <div class="kpi-sub" id="kpi-play-longest">最長 0 分鐘</div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="blueprints">藍圖總覽 <span id="tab-badge-bp" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="items">物品與位置 <span id="tab-badge-items" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="playtime">遊玩時間與每週習慣</button>
+    </nav>
+
+    <!-- TAB 1: BLUEPRINTS -->
+    <section id="tab-blueprints" class="tab-panel active">
+      <div class="card panel-card">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">藍圖收集進度</h2>
+            <div id="bp-catalog-info" class="meta-sub">目錄來源：載入中...</div>
+          </div>
+          <div class="panel-actions">
+            <button id="btn-force-catalogs" class="btn btn-secondary btn-sm">重抓最新目錄</button>
+            <button id="btn-import-bp" class="btn btn-secondary btn-sm">匯入藍圖 JSON</button>
+            <input id="file-import-bp" type="file" accept=".json" class="hidden" />
+          </div>
+        </div>
+
+        <div class="progress-track">
+          <div id="bp-progress-fill" class="progress-fill" style="width: 0%"></div>
+        </div>
+
+        <div class="filter-bar">
+          <div class="filter-pills" id="bp-status-pills">
+            <button class="filter-pill active" data-status="all">全部</button>
+            <button class="filter-pill" data-status="found">已取得</button>
+            <button class="filter-pill" data-status="missing">未取得</button>
+            <button class="filter-pill" data-status="log">Log 偵測</button>
+            <button class="filter-pill" data-status="manual">手動補記</button>
+          </div>
+          <select id="bp-category-select" class="select-input">
+            <option value="all">全部分類</option>
+          </select>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 60px;">已取得</th>
+                <th>藍圖名稱</th>
+                <th style="width: 160px;">分類</th>
+                <th style="width: 130px;">狀態</th>
+                <th style="width: 170px;">取得 / 標記時間</th>
+              </tr>
+            </thead>
+            <tbody id="bp-tbody"></tbody>
+          </table>
+        </div>
+        <div id="bp-footer" class="table-footer"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: ITEMS & LOCATIONS -->
+    <section id="tab-items" class="tab-panel">
+      <div class="card panel-card">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">追蹤物品與最後已知位置</h2>
+            <div id="item-catalog-info" class="meta-sub">依 Game.log 裝備載入與倉庫互動紀錄推斷</div>
+          </div>
+          <div class="panel-actions">
+            <button id="btn-full-rescan" class="btn btn-secondary btn-sm hidden">完整重掃 Log</button>
+            <button id="btn-restore-items" class="btn btn-secondary btn-sm hidden">還原已刪除項目 (0)</button>
+          </div>
+        </div>
+
+        <div id="item-location-chips" class="chip-bar"></div>
+
+        <div class="filter-bar">
+          <select id="item-location-select" class="select-input">
+            <option value="all">全部地點</option>
+          </select>
+          <select id="item-category-select" class="select-input">
+            <option value="all">全部類型</option>
+          </select>
+          <label class="toggle-label">
+            <input id="toggle-likely-gone" type="checkbox" />
+            <span id="toggle-likely-gone-text">顯示疑似已遺失 / 消耗 (0)</span>
+          </label>
+          <span id="item-filter-count" class="meta-sub" style="margin-left:auto;"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>物品名稱 / Class</th>
+                <th style="width: 120px;">類型</th>
+                <th style="width: 240px;">最後已知地點</th>
+                <th style="width: 140px;">來源</th>
+                <th style="width: 160px;">最後互動時間</th>
+                <th style="width: 80px;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="items-tbody"></tbody>
+          </table>
+        </div>
+        <div id="items-footer" class="table-footer"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: PLAYTIME & WEEKLY SCHEDULE -->
+    <section id="tab-playtime" class="tab-panel">
+      <div class="playtime-grid">
+        <div class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">每週遊玩時段熱力圖（星期 × 小時）</h2>
+              <div class="meta-sub">依本機時區顯示 · 顏色越亮代表該時段累積遊玩時間越長</div>
+            </div>
+            <div class="heatmap-legend">
+              <span>少</span>
+              <span class="leg-box l0"></span>
+              <span class="leg-box l1"></span>
+              <span class="leg-box l2"></span>
+              <span class="leg-box l3"></span>
+              <span class="leg-box l4"></span>
+              <span>多</span>
+            </div>
+          </div>
+          <div id="heatmap-container" class="heatmap-wrap"></div>
+        </div>
+
+        <div class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">每週總遊玩時數</h2>
+              <div class="meta-sub">以每週一為起點統計（小時）</div>
+            </div>
+          </div>
+          <div id="weekly-chart" class="weekly-chart"></div>
+        </div>
+      </div>
+
+      <div class="card panel-card" style="margin-top: 16px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">單次遊玩紀錄</h2>
+            <div class="meta-sub">已依 @session 自動去重，並過濾少於 1 分鐘的極短啟動紀錄</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 160px;">開始時間</th>
+                <th style="width: 160px;">結束時間</th>
+                <th style="width: 110px;">時長</th>
+                <th style="width: 140px;">版本</th>
+                <th>造訪地點</th>
+                <th style="width: 220px;">來源檔案</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
