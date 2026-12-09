@@ -1,6 +1,7 @@
 import { db } from "./db.js";
-import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData } from "./parser.js";
+import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
+import { PRIMARY_RESIDENCES, prettyLocation } from "./locations.js";
 
 let DATA = null;
 let dirHandle = null;
@@ -9,7 +10,14 @@ let isSyncing = false;
 let lastGameLogSig = "";
 let lastBackupCount = -1;
 
-let overrides = { manualBlueprints: {}, dismissedItems: {} };
+let overrides = {
+  manualBlueprints: {},
+  dismissedItems: {},
+  manualItems: [],
+  lastKnownBranch: "",
+  patchRules: []
+};
+let selectedCatalogItem = null;
 let cachedFileEntries = [];
 let bpCatalog = null;
 let itemCatalog = null;
@@ -219,6 +227,9 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
     };
     await db.saveMeta("lastSyncStats", stats);
     rebuildAndRender(stats);
+
+    // Check if a new game patch (Branch) was detected!
+    await checkPatchTransitionPrompt();
 
     const sec = ((performance.now() - t0) / 1000).toFixed(2);
     if (!silent || newlyParsed > 0) {
@@ -501,7 +512,13 @@ function renderItems() {
 
   tbody.querySelectorAll(".btn-dismiss").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      overrides.dismissedItems[btn.dataset.eid] = new Date().toISOString();
+      const eid = btn.dataset.eid;
+      if (eid.startsWith("manual|")) {
+        const mid = eid.slice(7);
+        overrides.manualItems = (overrides.manualItems || []).filter((x) => x.id !== mid);
+      } else {
+        overrides.dismissedItems[eid] = new Date().toISOString();
+      }
       await saveOverrides();
       rebuildAndRender(await db.getMeta("lastSyncStats"));
     });
@@ -656,6 +673,215 @@ $("btn-restore-items").addEventListener("click", async () => {
   showToast("已還原所有隱藏的物品紀錄。", "ok");
 });
 
+// ---------- Patch Transition Modal (Primary Residence / Full Wipe) ----------
+function populateLocationDropdown(selectEl, includeVisited = true) {
+  const seen = new Set();
+  const opts = [];
+  for (const r of PRIMARY_RESIDENCES) {
+    seen.add(r.code.toLowerCase());
+    opts.push({ code: r.code, label: r.label });
+  }
+  if (includeVisited && DATA && DATA.items && DATA.items.list) {
+    for (const it of DATA.items.list) {
+      const c = it.lastLocationCode;
+      if (!c || c === "Equipped" || c === "Unknown" || c === "INVALID_LOCATION_ID") continue;
+      if (!seen.has(c.toLowerCase())) {
+        seen.add(c.toLowerCase());
+        opts.push({ code: c, label: prettyLocation(c) });
+      }
+    }
+  }
+  selectEl.innerHTML = opts.map((o) => `<option value="${escapeHtml(o.code)}">${escapeHtml(o.label)}</option>`).join("");
+}
+
+function openPatchModal(isAuto = false) {
+  const newBranch = DATA?.meta?.branch || "最新版本";
+  const prevBranch = overrides.lastKnownBranch || (DATA?.meta?.distinctBranches?.length >= 2 ? DATA.meta.distinctBranches[DATA.meta.distinctBranches.length - 2] : "舊版本");
+  $("patch-modal-title").textContent = isAuto
+    ? `偵測到新遊戲版本：${newBranch}`
+    : `改版遷移 / 清檔設定（目前版本：${newBranch}）`;
+  $("patch-modal-desc").textContent = prevBranch && prevBranch !== newBranch
+    ? `偵測到版本由 ${prevBranch} 更新至 ${newBranch}。請選擇本次改版是否更換主居住地（LTP 遷移）或為完全清檔（Full Wipe）？（所有藍圖紀錄皆會完整保留）`
+    : `選擇將所有舊版本有效物品遷移至新的主居住地，或執行 Full Wipe 移除舊版物品（所有藍圖紀錄皆會完整保留）。`;
+
+  populateLocationDropdown($("patch-residence-select"), true);
+  const lastRule = (overrides.patchRules || []).slice(-1)[0];
+  if (lastRule && lastRule.residenceCode) {
+    $("patch-residence-select").value = lastRule.residenceCode;
+  }
+
+  document.querySelectorAll('input[name="patch-action"]').forEach((r) => {
+    r.checked = r.value === "migrate";
+  });
+  $("patch-residence-wrap").classList.remove("hidden");
+  $("modal-patch").classList.remove("hidden");
+}
+
+function closePatchModal() {
+  $("modal-patch").classList.add("hidden");
+}
+
+async function checkPatchTransitionPrompt() {
+  const curBranch = DATA?.meta?.branch || "";
+  if (!curBranch) return;
+
+  const branches = DATA?.meta?.distinctBranches || [];
+  const hasRuleForCur = (overrides.patchRules || []).some(
+    (r) => r.toBranch && r.toBranch.toLowerCase() === curBranch.toLowerCase()
+  );
+
+  // Trigger automatically when Branch changed compared to lastKnownBranch,
+  // OR on first sync if logs span multiple branches and no rule has been chosen yet.
+  if (overrides.lastKnownBranch && overrides.lastKnownBranch.toLowerCase() !== curBranch.toLowerCase()) {
+    openPatchModal(true);
+    return;
+  }
+  if (!overrides.lastKnownBranch) {
+    if (branches.length >= 2 && !hasRuleForCur) {
+      openPatchModal(true);
+    } else {
+      overrides.lastKnownBranch = curBranch;
+      await saveOverrides();
+    }
+  }
+}
+
+document.querySelectorAll('input[name="patch-action"]').forEach((r) => {
+  r.addEventListener("change", () => {
+    const val = document.querySelector('input[name="patch-action"]:checked')?.value;
+    $("patch-residence-wrap").classList.toggle("hidden", val !== "migrate");
+  });
+});
+
+$("btn-patch-modal").addEventListener("click", () => openPatchModal(false));
+$("btn-close-patch").addEventListener("click", closePatchModal);
+$("btn-patch-cancel").addEventListener("click", closePatchModal);
+$("btn-patch-apply").addEventListener("click", async () => {
+  const action = document.querySelector('input[name="patch-action"]:checked')?.value || "ignore";
+  const residenceCode = $("patch-residence-select").value;
+  const curBranch = DATA?.meta?.branch || "latest";
+  const prevBranch = overrides.lastKnownBranch || "";
+
+  overrides.patchRules = overrides.patchRules || [];
+  overrides.patchRules.push({
+    id: String(Date.now()),
+    fromBranch: prevBranch,
+    toBranch: curBranch,
+    action,
+    residenceCode: action === "migrate" ? residenceCode : "",
+    appliedAtUtc: new Date().toISOString()
+  });
+  overrides.lastKnownBranch = curBranch;
+  await saveOverrides();
+  closePatchModal();
+  rebuildAndRender(await db.getMeta("lastSyncStats"));
+
+  if (action === "migrate") {
+    showToast(`已完成 LTP 遷移：所有舊版有效物品已搬移至「${prettyLocation(residenceCode)}」，並清除舊版消耗品！`, "ok");
+  } else if (action === "wipe") {
+    showToast(`已完成 Full Wipe：已移除 ${curBranch} 之前的所有物品紀錄，藍圖紀錄已完整保留！`, "ok");
+  } else {
+    showToast(`已記錄目前版本為 ${curBranch}，物品列表維持原狀。`, "ok");
+  }
+});
+
+// ---------- Manual Add Item Modal (22,575 Official Items Autocomplete) ----------
+function openAddItemModal() {
+  selectedCatalogItem = null;
+  $("add-item-search").value = "";
+  $("add-item-qty").value = "1";
+  $("add-item-selected-info").textContent = "";
+  $("add-item-suggestions").classList.add("hidden");
+  populateLocationDropdown($("add-item-location"), true);
+  $("modal-add-item").classList.remove("hidden");
+  $("add-item-search").focus();
+}
+
+function closeAddItemModal() {
+  $("modal-add-item").classList.add("hidden");
+}
+
+$("btn-add-item").addEventListener("click", openAddItemModal);
+$("btn-close-add-item").addEventListener("click", closeAddItemModal);
+$("btn-add-item-cancel").addEventListener("click", closeAddItemModal);
+
+$("add-item-search").addEventListener("input", (e) => {
+  const q = e.target.value.trim().toLowerCase();
+  selectedCatalogItem = null;
+  $("add-item-selected-info").textContent = "";
+  const box = $("add-item-suggestions");
+  if (q.length < 2 || !itemCatalog || !itemCatalog.items) {
+    box.classList.add("hidden");
+    return;
+  }
+
+  const hits = [];
+  for (const [cls, info] of Object.entries(itemCatalog.items)) {
+    const name = info.name || "";
+    if (name.toLowerCase().includes(q) || cls.toLowerCase().includes(q)) {
+      hits.push({ cls, ...info });
+      if (hits.length >= 20) break;
+    }
+  }
+
+  if (hits.length === 0) {
+    box.classList.add("hidden");
+    return;
+  }
+
+  box.innerHTML = hits
+    .map((h, idx) => {
+      const cat = mapOfficialCategory(h.type, h.subType, h.cls);
+      return `<div class="suggest-item" data-idx="${idx}">
+        <span><strong>${escapeHtml(h.name)}</strong> <span class="mono" style="color:var(--text-muted);">(${escapeHtml(h.cls)})</span></span>
+        <span class="pill pill-muted">${escapeHtml(cat)}</span>
+      </div>`;
+    })
+    .join("");
+  box.classList.remove("hidden");
+
+  box.querySelectorAll(".suggest-item").forEach((row) => {
+    row.addEventListener("click", () => {
+      const h = hits[Number(row.dataset.idx)];
+      selectedCatalogItem = h;
+      $("add-item-search").value = h.name;
+      $("add-item-selected-info").textContent = `已選官方物品：${h.name}（分類：${mapOfficialCategory(h.type, h.subType, h.cls)}）`;
+      box.classList.add("hidden");
+    });
+  });
+});
+
+$("btn-add-item-save").addEventListener("click", async () => {
+  const rawName = $("add-item-search").value.trim();
+  if (!rawName) {
+    showToast("請輸入或選擇物品名稱。", "warn");
+    return;
+  }
+  const locationCode = $("add-item-location").value;
+  const qty = Math.max(1, parseInt($("add-item-qty").value, 10) || 1);
+  const curBranch = DATA?.meta?.branch || overrides.lastKnownBranch || "";
+
+  overrides.manualItems = overrides.manualItems || [];
+  overrides.manualItems.push({
+    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    itemClass: selectedCatalogItem ? selectedCatalogItem.cls : rawName,
+    displayName: selectedCatalogItem ? selectedCatalogItem.name : rawName,
+    itemUuid: selectedCatalogItem ? (selectedCatalogItem.uuid || "") : "",
+    category: selectedCatalogItem
+      ? mapOfficialCategory(selectedCatalogItem.type, selectedCatalogItem.subType, selectedCatalogItem.cls)
+      : "艦船組件",
+    locationCode,
+    count: qty,
+    addedUtc: new Date().toISOString(),
+    branch: curBranch
+  });
+
+  await saveOverrides();
+  closeAddItemModal();
+  rebuildAndRender(await db.getMeta("lastSyncStats"));
+  showToast(`已新增「${selectedCatalogItem ? selectedCatalogItem.name : rawName} × ${qty}」至 ${prettyLocation(locationCode)}。`, "ok");
+});
+
 // Export / Import personal overrides backup
 $("btn-export-backup").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), overrides }, null, 2)], { type: "application/json" });
@@ -676,7 +902,10 @@ $("file-import-backup").addEventListener("change", async (e) => {
     const ov = parsed.overrides || parsed;
     overrides = {
       manualBlueprints: ov.manualBlueprints || {},
-      dismissedItems: ov.dismissedItems || {}
+      dismissedItems: ov.dismissedItems || {},
+      manualItems: Array.isArray(ov.manualItems) ? ov.manualItems : [],
+      lastKnownBranch: ov.lastKnownBranch || "",
+      patchRules: Array.isArray(ov.patchRules) ? ov.patchRules : []
     };
     await saveOverrides();
     rebuildAndRender(await db.getMeta("lastSyncStats"));
@@ -689,7 +918,15 @@ $("file-import-backup").addEventListener("change", async (e) => {
 // ---------- Boot ----------
 async function init() {
   const savedOv = await db.getMeta("overrides");
-  if (savedOv) overrides = { manualBlueprints: savedOv.manualBlueprints || {}, dismissedItems: savedOv.dismissedItems || {} };
+  if (savedOv) {
+    overrides = {
+      manualBlueprints: savedOv.manualBlueprints || {},
+      dismissedItems: savedOv.dismissedItems || {},
+      manualItems: Array.isArray(savedOv.manualItems) ? savedOv.manualItems : [],
+      lastKnownBranch: savedOv.lastKnownBranch || "",
+      patchRules: Array.isArray(savedOv.patchRules) ? savedOv.patchRules : []
+    };
+  }
   const savedAutoWatch = await db.getMeta("autoWatch");
   if (typeof savedAutoWatch === "boolean") $("toggle-auto-watch").checked = savedAutoWatch;
 
