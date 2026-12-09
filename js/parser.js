@@ -32,6 +32,15 @@ export function cleanBlueprintName(raw) {
   return s;
 }
 
+export function extractMainVersion(raw) {
+  if (!raw) return "";
+  const m = /(\d+\.\d+\.\d+)/.exec(String(raw));
+  if (m) return m[1];
+  const m2 = /(\d+\.\d+)/.exec(String(raw));
+  if (m2) return m2[1];
+  return String(raw).trim();
+}
+
 export function normalizeBlueprintName(raw) {
   return cleanBlueprintName(raw).toLowerCase();
 }
@@ -379,7 +388,7 @@ export async function parseSingleLogFile(file) {
     }
   }
 
-  const effectiveDbVersion = dbVersion || (envSession ? envSession.replace(/^pub-/, "") : branch);
+  const effectiveDbVersion = extractMainVersion(dbVersion || branch || envSession);
   const itemsArr = Array.from(itemMap.values());
   for (const it of itemsArr) {
     it.dbVersion = effectiveDbVersion;
@@ -434,7 +443,7 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       if (!prev || s.durationMinutes > prev.durationMinutes) {
         sessionById.set(s.sessionId, s);
       }
-      const sDbVer = s.dbVersion || s.branch || "";
+      const sDbVer = extractMainVersion(s.dbVersion || s.branch || "");
       if (s.endUtc && s.endUtc >= latestEndTs) {
         latestEndTs = s.endUtc;
         if (s.branch) latestBranch = s.branch;
@@ -496,10 +505,10 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   const activeWipeRule =
     latestRule && latestRule.action === "wipe" ? latestRule : null;
 
-  // Collect distinct Database Versions (LTP versions) present in logs, ordered chronologically
+  // Collect distinct Main Versions (e.g. 4.9.0, 4.10.0) present in logs, ordered chronologically
   const dbVerSeen = new Map();
   for (const s of sessionById.values()) {
-    const dv = s.dbVersion || s.branch;
+    const dv = extractMainVersion(s.dbVersion || s.branch);
     if (dv) {
       const prevEnd = dbVerSeen.get(dv) || "";
       if (!prevEnd || (s.endUtc && s.endUtc > prevEnd)) dbVerSeen.set(dv, s.endUtc || "");
@@ -520,7 +529,7 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
     let locCode = it.lastLocationCode || "Unknown";
     let sourceType = it.sourceType;
 
-    const itemDbVer = it.dbVersion || it.branch || "";
+    const itemDbVer = extractMainVersion(it.dbVersion || it.branch || "");
     const isOlderPatch = Boolean(latestDbVersion && itemDbVer && itemDbVer.toLowerCase() !== latestDbVersion.toLowerCase());
 
     // Patch Transition Rule handling for older-patch items
@@ -596,7 +605,7 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   // Merge user's manually added items (e.g., ship components not logged in Game.log)
   for (const mi of manualItems) {
     if (!mi || !mi.id) continue;
-    const miVer = mi.dbVersion || mi.branch || "";
+    const miVer = extractMainVersion(mi.dbVersion || mi.branch || "");
     const isOlderManual = Boolean(latestDbVersion && miVer && miVer.toLowerCase() !== latestDbVersion.toLowerCase());
     if (isOlderManual && activeWipeRule) continue;
 
@@ -697,58 +706,102 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   }
 
   // Playtime analytics (browser local timezone)
+  // Merge consecutive sessions when downtime gap < 5 minutes (summing actual in-game duration only)
+  const MERGE_GAP_MS = 5 * 60 * 1000;
   const heatmap = Array.from({ length: 7 }, () => new Array(24).fill(0));
   const weeklyMap = new Map();
   const validSessions = [];
   let totalMin = 0;
   let longestMin = 0;
 
-  const sortedSessions = Array.from(sessionById.values()).sort((a, b) => String(b.startUtc).localeCompare(String(a.startUtc)));
-  for (const s of sortedSessions) {
-    const dur = Number(s.durationMinutes || 0);
+  const rawAsc = Array.from(sessionById.values())
+    .map((s) => {
+      const startDt = new Date(s.startUtc);
+      const endDt = new Date(s.endUtc);
+      return { s, startDt, endDt, startMs: startDt.getTime(), endMs: endDt.getTime() };
+    })
+    .filter((x) => !isNaN(x.startMs) && !isNaN(x.endMs) && x.endMs >= x.startMs)
+    .sort((a, b) => a.startMs - b.startMs);
+
+  const mergedGroups = [];
+  for (const seg of rawAsc) {
+    const prev = mergedGroups.length > 0 ? mergedGroups[mergedGroups.length - 1] : null;
+    if (prev && seg.startMs - prev.endMs < MERGE_GAP_MS) {
+      prev.segments.push(seg);
+      if (seg.endMs > prev.endMs) {
+        prev.endMs = seg.endMs;
+        prev.endDt = seg.endDt;
+      }
+      prev.actualMinutes += Number(seg.s.durationMinutes || 0);
+      if (seg.s.branch) prev.branch = seg.s.branch;
+      if (seg.s.changelist) prev.changelist = seg.s.changelist;
+      prev.latestFileName = seg.s.fileName;
+      for (const lc of seg.s.locationsVisited || []) prev.locSet.add(lc);
+    } else {
+      mergedGroups.push({
+        sessionId: seg.s.sessionId,
+        startDt: seg.startDt,
+        endDt: seg.endDt,
+        startMs: seg.startMs,
+        endMs: seg.endMs,
+        actualMinutes: Number(seg.s.durationMinutes || 0),
+        branch: seg.s.branch,
+        changelist: seg.s.changelist,
+        latestFileName: seg.s.fileName,
+        locSet: new Set(seg.s.locationsVisited || []),
+        segments: [seg]
+      });
+    }
+  }
+
+  for (const grp of mergedGroups) {
+    const dur = Math.round(grp.actualMinutes * 10) / 10;
     if (dur < 1) continue;
-    const startDt = new Date(s.startUtc);
-    const endDt = new Date(s.endUtc);
-    if (isNaN(startDt.getTime()) || isNaN(endDt.getTime())) continue;
 
     totalMin += dur;
     if (dur > longestMin) longestMin = dur;
 
-    // Distribute across 7x24 local slots
-    let cursor = new Date(startDt.getTime());
-    let guard = 0;
-    while (cursor < endDt && guard < 200) {
-      guard++;
-      const nextHour = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate(), cursor.getHours() + 1, 0, 0, 0);
-      const segEnd = endDt < nextHour ? endDt : nextHour;
-      const segMin = (segEnd - cursor) / 60000;
-      if (segMin > 0) {
-        const dow = (cursor.getDay() + 6) % 7; // Mon=0..Sun=6
-        heatmap[dow][cursor.getHours()] = Math.round((heatmap[dow][cursor.getHours()] + segMin) * 100) / 100;
+    // Distribute each actual in-game segment into 7x24 heatmap (excluding downtime gaps)
+    for (const seg of grp.segments) {
+      let cursor = new Date(seg.startMs);
+      let guard = 0;
+      while (cursor < seg.endDt && guard < 200) {
+        guard++;
+        const nextHour = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate(), cursor.getHours() + 1, 0, 0, 0);
+        const segEnd = seg.endDt < nextHour ? seg.endDt : nextHour;
+        const segMin = (segEnd - cursor) / 60000;
+        if (segMin > 0) {
+          const dow = (cursor.getDay() + 6) % 7; // Mon=0..Sun=6
+          heatmap[dow][cursor.getHours()] = Math.round((heatmap[dow][cursor.getHours()] + segMin) * 100) / 100;
+        }
+        cursor = segEnd;
       }
-      cursor = segEnd;
     }
 
     // Weekly bucket (Monday start)
-    const dowStart = (startDt.getDay() + 6) % 7;
-    const monday = new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate() - dowStart);
+    const dowStart = (grp.startDt.getDay() + 6) % 7;
+    const monday = new Date(grp.startDt.getFullYear(), grp.startDt.getMonth(), grp.startDt.getDate() - dowStart);
     const weekKey = `${monday.getFullYear()}-${pad2(monday.getMonth() + 1)}-${pad2(monday.getDate())}`;
     const wk = weeklyMap.get(weekKey) || { weekStart: weekKey, label: `${pad2(monday.getMonth() + 1)}/${pad2(monday.getDate())}`, minutes: 0, sessions: 0 };
     wk.minutes = Math.round((wk.minutes + dur) * 10) / 10;
     wk.sessions++;
     weeklyMap.set(weekKey, wk);
 
+    const segCount = grp.segments.length;
     validSessions.push({
-      sessionId: s.sessionId,
-      fileName: s.fileName,
-      branch: s.branch,
-      changelist: s.changelist,
-      startLocal: formatLocalDateTime(startDt),
-      endLocal: formatLocalDateTime(endDt),
-      durationMinutes: Math.round(dur * 10) / 10,
-      locations: (s.locationsVisited || []).map(prettyLocation)
+      sessionId: grp.sessionId,
+      fileName: segCount > 1 ? `${grp.latestFileName} (+${segCount - 1} 段)` : grp.latestFileName,
+      segmentCount: segCount,
+      branch: extractMainVersion(grp.branch) || grp.branch,
+      changelist: grp.changelist,
+      startLocal: formatLocalDateTime(grp.startDt),
+      endLocal: formatLocalDateTime(grp.endDt),
+      durationMinutes: dur,
+      locations: Array.from(grp.locSet).map(prettyLocation)
     });
   }
+
+  validSessions.reverse(); // newest first
 
   const weekly = Array.from(weeklyMap.values()).sort((a, b) => a.weekStart.localeCompare(b.weekStart));
   const avgMinutes = validSessions.length > 0 ? Math.round((totalMin / validSessions.length) * 10) / 10 : 0;
