@@ -330,6 +330,54 @@
     </div>
   </div>
 
+  <!-- MODAL 3: How to locate StarCitizen LIVE folder -->
+  <div id="modal-folder-guide" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">如何找到 Star Citizen 的 LIVE 資料夾？</h3>
+        <button id="btn-close-guide" class="modal-close" title="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="radio-group">
+          <div class="radio-card" style="cursor:default;">
+            <div>
+              <strong>1. 常見安裝路徑</strong>
+              <div class="meta-sub" style="margin-top:4px;">
+                預設通常位於：<br />
+                <code>C:\Program Files\Roberts Space Industries\StarCitizen\LIVE</code><br />
+                或自訂磁碟機例如：<code>D:\RSI\Game\StarCitizen\LIVE</code>
+              </div>
+            </div>
+          </div>
+          <div class="radio-card" style="cursor:default;">
+            <div>
+              <strong>2. 忘記裝在哪？從 RSI Launcher 查看</strong>
+              <div class="meta-sub" style="margin-top:4px;">
+                打開 <strong>RSI Launcher</strong> → 點右上角 <strong>Settings（齒輪）</strong> → 查看 <strong>Library Folder</strong> 路徑，進入裡面的 <code>StarCitizen\LIVE</code> 即可。
+              </div>
+            </div>
+          </div>
+          <div class="radio-card" style="cursor:default;">
+            <div>
+              <strong>3. 確認選對資料夾</strong>
+              <div class="meta-sub" style="margin-top:4px;">
+                資料夾內應能看到 <code>Game.log</code> 檔案與 <code>logbackups</code> 子資料夾。請直接選取 <code>LIVE</code> 資料夾本身（本工具僅在瀏覽器本機讀取，絕不會修改或上傳任何檔案）。
+              </div>
+            </div>
+          </div>
+        </div>
+        <label class="toggle-label" style="align-self:flex-start;">
+          <input id="chk-skip-guide" type="checkbox" />
+          <span>下次不再顯示此教學</span>
+        </label>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-guide-cancel" class="btn btn-secondary">取消</button>
+        <button id="btn-guide-proceed" class="btn btn-primary">開始選擇 LIVE 資料夾</button>
+      </div>
+    </div>
+  </div>
+
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>
