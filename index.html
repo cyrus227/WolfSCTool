@@ -144,6 +144,8 @@
             <div id="item-catalog-info" class="meta-sub">依 Game.log 裝備載入與倉庫互動紀錄推斷</div>
           </div>
           <div class="panel-actions">
+            <button id="btn-add-item" class="btn btn-primary btn-sm">+ 手動新增物品</button>
+            <button id="btn-patch-modal" class="btn btn-secondary btn-sm">改版遷移 / 清檔</button>
             <button id="btn-full-rescan" class="btn btn-secondary btn-sm hidden">完整重掃 Log</button>
             <button id="btn-restore-items" class="btn btn-secondary btn-sm hidden">還原已刪除項目 (0)</button>
           </div>
@@ -241,6 +243,91 @@
         </div>
       </div>
     </section>
+  </div>
+
+  <!-- MODAL 1: Patch Transition (Primary Residence / Full Wipe) -->
+  <div id="modal-patch" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="patch-modal-title" class="modal-title">偵測到遊戲版本更新</h3>
+        <button id="btn-close-patch" class="modal-close" title="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="patch-modal-desc" class="meta-sub" style="margin-top:0;font-size:13px;">
+          偵測到新的遊戲版本，請選擇本次改版的處理方式（所有藍圖紀錄在任何選項下皆會完整保留）：
+        </p>
+
+        <div class="radio-group">
+          <label class="radio-card">
+            <input type="radio" name="patch-action" value="migrate" checked />
+            <div>
+              <strong>更換 / 重設主居住地（LTP 遷移）</strong>
+              <div class="meta-sub">將所有舊版本有效物品（含各太空站與原身上裝備）集中搬移至新主居住地，不再標示為「舊版本紀錄」；同時清除舊版消耗品與死亡遺落紀錄。</div>
+            </div>
+          </label>
+
+          <div id="patch-residence-wrap" class="field-group" style="margin-left: 26px;">
+            <label for="patch-residence-select">選擇新的主居住地（Primary Residence）</label>
+            <select id="patch-residence-select" class="select-input" style="width:100%;"></select>
+          </div>
+
+          <label class="radio-card">
+            <input type="radio" name="patch-action" value="wipe" />
+            <div>
+              <strong>完全清檔（Full Wipe）</strong>
+              <div class="meta-sub">移除最新遊戲版本之前的所有物品紀錄（包含手動新增的舊版物品），但<strong>完整保留所有藍圖紀錄</strong>。</div>
+            </div>
+          </label>
+
+          <label class="radio-card">
+            <input type="radio" name="patch-action" value="ignore" />
+            <div>
+              <strong>維持現狀 / 略過</strong>
+              <div class="meta-sub">不搬移也不刪除，舊版物品維持預設的「舊版本紀錄」分類。</div>
+            </div>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-patch-cancel" class="btn btn-secondary">稍後再說</button>
+        <button id="btn-patch-apply" class="btn btn-primary">套用設定</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Manual Add Item (Autocomplete from 22,575 official items) -->
+  <div id="modal-add-item" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">+ 手動新增物品（如艦船組件）</h3>
+        <button id="btn-close-add-item" class="modal-close" title="關閉">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="meta-sub" style="margin-top:0;">
+          用於補記未寫入 Game.log 的艦船組件或貨運電梯物品；未來改版時會自動隨主居住地遷移或於 Full Wipe 時一併清空。
+        </p>
+        <div class="field-group">
+          <label for="add-item-search">搜尋官方物品名稱（支援 22,500+ 筆自動完成）</label>
+          <input id="add-item-search" type="text" class="text-input" placeholder="例如：FR-76、JS-400、TS-2、Attrition-4..." autocomplete="off" />
+          <div id="add-item-suggestions" class="suggest-list hidden"></div>
+          <div id="add-item-selected-info" class="meta-sub"></div>
+        </div>
+        <div class="field-row">
+          <div class="field-group" style="flex:2;">
+            <label for="add-item-location">存放地點</label>
+            <select id="add-item-location" class="select-input" style="width:100%;"></select>
+          </div>
+          <div class="field-group" style="flex:1;">
+            <label for="add-item-qty">數量</label>
+            <input id="add-item-qty" type="number" min="1" max="9999" value="1" class="text-input" />
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-add-item-cancel" class="btn btn-secondary">取消</button>
+        <button id="btn-add-item-save" class="btn btn-primary">新增物品</button>
+      </div>
+    </div>
   </div>
 
   <script type="module" src="./js/app.js"></script>
