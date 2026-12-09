@@ -1,7 +1,7 @@
 import { db } from "./db.js";
 import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
-import { PRIMARY_RESIDENCES, prettyLocation } from "./locations.js";
+import { PRIMARY_RESIDENCES, COMMON_STORAGE_LOCATIONS, prettyLocation } from "./locations.js";
 
 let DATA = null;
 let dirHandle = null;
@@ -703,14 +703,20 @@ $("btn-restore-items").addEventListener("click", async () => {
 });
 
 // ---------- Patch Transition Modal (Primary Residence / Full Wipe) ----------
-function populateLocationDropdown(selectEl, includeVisited = true) {
+function populatePrimaryResidenceDropdown(selectEl) {
+  selectEl.innerHTML = PRIMARY_RESIDENCES
+    .map((r) => `<option value="${escapeHtml(r.code)}">${escapeHtml(r.label)}</option>`)
+    .join("");
+}
+
+function populateLocationDropdown(selectEl) {
   const seen = new Set();
   const opts = [];
-  for (const r of PRIMARY_RESIDENCES) {
+  for (const r of COMMON_STORAGE_LOCATIONS) {
     seen.add(r.code.toLowerCase());
     opts.push({ code: r.code, label: r.label });
   }
-  if (includeVisited && DATA && DATA.items && DATA.items.list) {
+  if (DATA && DATA.items && DATA.items.list) {
     for (const it of DATA.items.list) {
       const c = it.lastLocationCode;
       if (!c || c === "Equipped" || c === "Unknown" || c === "INVALID_LOCATION_ID") continue;
@@ -724,18 +730,19 @@ function populateLocationDropdown(selectEl, includeVisited = true) {
 }
 
 function openPatchModal(isAuto = false) {
-  const newBranch = DATA?.meta?.branch || "最新版本";
-  const prevBranch = overrides.lastKnownBranch || (DATA?.meta?.distinctBranches?.length >= 2 ? DATA.meta.distinctBranches[DATA.meta.distinctBranches.length - 2] : "舊版本");
+  const newVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || "最新版本";
+  const vers = DATA?.meta?.distinctDbVersions || [];
+  const prevVer = overrides.lastKnownBranch || (vers.length >= 2 ? vers[vers.length - 2] : "舊版本");
   $("patch-modal-title").textContent = isAuto
-    ? `偵測到新遊戲版本：${newBranch}`
-    : `改版遷移 / 清檔設定（目前版本：${newBranch}）`;
-  $("patch-modal-desc").textContent = prevBranch && prevBranch !== newBranch
-    ? `偵測到版本由 ${prevBranch} 更新至 ${newBranch}。請選擇本次改版是否更換主居住地（LTP 遷移）或為完全清檔（Full Wipe）？（所有藍圖紀錄皆會完整保留）`
+    ? `偵測到新遊戲資料庫版本：${newVer}`
+    : `改版遷移 / 清檔設定（目前資料庫版本：${newVer}）`;
+  $("patch-modal-desc").textContent = prevVer && prevVer !== newVer
+    ? `偵測到伺服器資料庫版本由 ${prevVer} 更新至 ${newVer}。請選擇本次改版是否更換主居住地（LTP 遷移）或為完全清檔（Full Wipe）？（所有藍圖紀錄皆會完整保留）`
     : `選擇將所有舊版本有效物品遷移至新的主居住地，或執行 Full Wipe 移除舊版物品（所有藍圖紀錄皆會完整保留）。`;
 
-  populateLocationDropdown($("patch-residence-select"), true);
+  populatePrimaryResidenceDropdown($("patch-residence-select"));
   const lastRule = (overrides.patchRules || []).slice(-1)[0];
-  if (lastRule && lastRule.residenceCode) {
+  if (lastRule && lastRule.residenceCode && PRIMARY_RESIDENCES.some((r) => r.code === lastRule.residenceCode)) {
     $("patch-residence-select").value = lastRule.residenceCode;
   }
 
@@ -751,25 +758,25 @@ function closePatchModal() {
 }
 
 async function checkPatchTransitionPrompt() {
-  const curBranch = DATA?.meta?.branch || "";
-  if (!curBranch) return;
+  const curVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || "";
+  if (!curVer) return;
 
-  const branches = DATA?.meta?.distinctBranches || [];
+  const vers = DATA?.meta?.distinctDbVersions || [];
   const hasRuleForCur = (overrides.patchRules || []).some(
-    (r) => r.toBranch && r.toBranch.toLowerCase() === curBranch.toLowerCase()
+    (r) => r.toBranch && r.toBranch.toLowerCase() === curVer.toLowerCase()
   );
 
-  // Trigger automatically when Branch changed compared to lastKnownBranch,
-  // OR on first sync if logs span multiple branches and no rule has been chosen yet.
-  if (overrides.lastKnownBranch && overrides.lastKnownBranch.toLowerCase() !== curBranch.toLowerCase()) {
+  // Trigger automatically when Database Version changes compared to lastKnownBranch,
+  // OR on first sync if logs span multiple database versions and no rule has been chosen yet.
+  if (overrides.lastKnownBranch && overrides.lastKnownBranch.toLowerCase() !== curVer.toLowerCase()) {
     openPatchModal(true);
     return;
   }
   if (!overrides.lastKnownBranch) {
-    if (branches.length >= 2 && !hasRuleForCur) {
+    if (vers.length >= 2 && !hasRuleForCur) {
       openPatchModal(true);
     } else {
-      overrides.lastKnownBranch = curBranch;
+      overrides.lastKnownBranch = curVer;
       await saveOverrides();
     }
   }
@@ -788,19 +795,19 @@ $("btn-patch-cancel").addEventListener("click", closePatchModal);
 $("btn-patch-apply").addEventListener("click", async () => {
   const action = document.querySelector('input[name="patch-action"]:checked')?.value || "ignore";
   const residenceCode = $("patch-residence-select").value;
-  const curBranch = DATA?.meta?.branch || "latest";
-  const prevBranch = overrides.lastKnownBranch || "";
+  const curVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || "latest";
+  const prevVer = overrides.lastKnownBranch || "";
 
   overrides.patchRules = overrides.patchRules || [];
   overrides.patchRules.push({
     id: String(Date.now()),
-    fromBranch: prevBranch,
-    toBranch: curBranch,
+    fromBranch: prevVer,
+    toBranch: curVer,
     action,
     residenceCode: action === "migrate" ? residenceCode : "",
     appliedAtUtc: new Date().toISOString()
   });
-  overrides.lastKnownBranch = curBranch;
+  overrides.lastKnownBranch = curVer;
   await saveOverrides();
   closePatchModal();
   rebuildAndRender(await db.getMeta("lastSyncStats"));
@@ -808,9 +815,9 @@ $("btn-patch-apply").addEventListener("click", async () => {
   if (action === "migrate") {
     showToast(`已完成 LTP 遷移：所有舊版有效物品已搬移至「${prettyLocation(residenceCode)}」，並清除舊版消耗品！`, "ok");
   } else if (action === "wipe") {
-    showToast(`已完成 Full Wipe：已移除 ${curBranch} 之前的所有物品紀錄，藍圖紀錄已完整保留！`, "ok");
+    showToast(`已完成 Full Wipe：已移除 ${curVer} 之前的所有物品紀錄，藍圖紀錄已完整保留！`, "ok");
   } else {
-    showToast(`已記錄目前版本為 ${curBranch}，物品列表維持原狀。`, "ok");
+    showToast(`已記錄目前資料庫版本為 ${curVer}，物品列表維持原狀。`, "ok");
   }
 });
 
@@ -888,7 +895,7 @@ $("btn-add-item-save").addEventListener("click", async () => {
   }
   const locationCode = $("add-item-location").value;
   const qty = Math.max(1, parseInt($("add-item-qty").value, 10) || 1);
-  const curBranch = DATA?.meta?.branch || overrides.lastKnownBranch || "";
+  const curVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || overrides.lastKnownBranch || "";
 
   overrides.manualItems = overrides.manualItems || [];
   overrides.manualItems.push({
@@ -902,7 +909,8 @@ $("btn-add-item-save").addEventListener("click", async () => {
     locationCode,
     count: qty,
     addedUtc: new Date().toISOString(),
-    branch: curBranch
+    branch: DATA?.meta?.branch || "",
+    dbVersion: curVer
   });
 
   await saveOverrides();
