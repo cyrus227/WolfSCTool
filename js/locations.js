@@ -79,6 +79,23 @@ const RX_PAF = /^Outpost_PAF_(Stanton\d[a-d]?)_([^_]+)_(\d+)$/i;
 const RX_PYRO_OUTPOST = /^(Pyro\d)_Outpost_col_m_([^_]+)_[^_]+_(\d+)$/i;
 const RX_MINING = /^(Stanton\d[a-d]?)_(?:HurdynMining|ShubinMining|Shubin|RayariHydro|ArcCorp|TerraMillsHydro|JunkSite)_(.+)$/i;
 
+export const PRIMARY_RESIDENCES = [
+  { code: "AsteroidClusterBase_Nyx_Social_Keeger_001", label: "People's Service Station Alpha (Nyx)" },
+  { code: "Nyx_Levski", label: "Levski (Delamar / Nyx)" },
+  { code: "Stanton4_NewBabbage", label: "New Babbage (microTech / Stanton)" },
+  { code: "Stanton2_Orison", label: "Orison (Crusader / Stanton)" },
+  { code: "Stanton3_Area18", label: "Area18 (ArcCorp / Stanton)" },
+  { code: "Stanton1_Lorville", label: "Lorville (Hurston / Stanton)" },
+  { code: "RR_P2_L4", label: "Checkmate Station (Pyro II-L4)" },
+  { code: "RR_P3_LEO", label: "Orbituary (Bloom / Pyro III)" },
+  { code: "RR_P6_LEO", label: "Ruin Station (Terminus / Pyro VI)" },
+  { code: "RR_MIC_LEO", label: "Port Tressler (MIC-LEO)" },
+  { code: "RR_CRU_LEO", label: "Seraphim Station (CRU-LEO)" },
+  { code: "RR_HUR_LEO", label: "Everus Harbor (HUR-LEO)" },
+  { code: "RR_ARC_LEO", label: "Baijini Point (ARC-LEO)" },
+  { code: "GrimHEX", label: "Grim HEX (Yela)" }
+];
+
 export function prettyLocation(code) {
   if (!code) return "未知地點 (Unknown)";
   const low = String(code).trim().toLowerCase();
