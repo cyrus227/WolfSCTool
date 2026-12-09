@@ -86,9 +86,13 @@ export const PRIMARY_RESIDENCES = [
   { code: "Stanton2_Orison", label: "Orison (Crusader / Stanton)" },
   { code: "Stanton3_Area18", label: "Area18 (ArcCorp / Stanton)" },
   { code: "Stanton1_Lorville", label: "Lorville (Hurston / Stanton)" },
-  { code: "RR_P2_L4", label: "Checkmate Station (Pyro II-L4)" },
-  { code: "RR_P3_LEO", label: "Orbituary (Bloom / Pyro III)" },
-  { code: "RR_P6_LEO", label: "Ruin Station (Terminus / Pyro VI)" },
+  { code: "RR_P2_L4", label: "Checkmate Station (Pyro)" },
+  { code: "RR_P3_LEO", label: "Orbituary (Pyro)" },
+  { code: "RR_P6_LEO", label: "Ruin Station (Pyro)" }
+];
+
+export const COMMON_STORAGE_LOCATIONS = [
+  ...PRIMARY_RESIDENCES,
   { code: "RR_MIC_LEO", label: "Port Tressler (MIC-LEO)" },
   { code: "RR_CRU_LEO", label: "Seraphim Station (CRU-LEO)" },
   { code: "RR_HUR_LEO", label: "Everus Harbor (HUR-LEO)" },
