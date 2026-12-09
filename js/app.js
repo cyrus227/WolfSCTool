@@ -286,13 +286,30 @@ function stopAutoWatch() {
   }
 }
 
-async function connectDirectory(pickNew = false) {
+let skipFolderGuide = false;
+
+async function openNativeFolderPicker() {
   if (!supportsFsApi) {
     $("dir-fallback-input").click();
     return;
   }
   try {
-    if (!pickNew && dirHandle) {
+    const picked = await window.showDirectoryPicker({ id: "sc-live-dir", mode: "read" });
+    dirHandle = picked;
+    await db.saveHandle(dirHandle);
+    updateConnectionUi("connected", dirHandle.name);
+    await syncFromConnectedHandle();
+    startAutoWatch();
+  } catch (err) {
+    if (err && err.name === "AbortError") return;
+    showToast("無法存取資料夾：" + err.message, "err");
+  }
+}
+
+async function connectDirectory(pickNew = false) {
+  try {
+    // If resuming an existing saved handle (not picking a new folder), request permission directly
+    if (supportsFsApi && !pickNew && dirHandle) {
       const perm = await dirHandle.requestPermission({ mode: "read" });
       if (perm === "granted") {
         updateConnectionUi("connected", dirHandle.name);
@@ -301,12 +318,12 @@ async function connectDirectory(pickNew = false) {
         return;
       }
     }
-    const picked = await window.showDirectoryPicker({ id: "sc-live-dir", mode: "read" });
-    dirHandle = picked;
-    await db.saveHandle(dirHandle);
-    updateConnectionUi("connected", dirHandle.name);
-    await syncFromConnectedHandle();
-    startAutoWatch();
+    if (!skipFolderGuide) {
+      $("chk-skip-guide").checked = false;
+      $("modal-folder-guide").classList.remove("hidden");
+      return;
+    }
+    await openNativeFolderPicker();
   } catch (err) {
     if (err && err.name === "AbortError") return;
     showToast("無法存取資料夾：" + err.message, "err");
@@ -627,6 +644,18 @@ $("toggle-likely-gone").addEventListener("change", (e) => { showLikelyGone = e.t
 
 $("btn-connect").addEventListener("click", () => connectDirectory(Boolean(dirHandle && $("btn-sync").classList.contains("hidden") === false)));
 $("btn-banner-action").addEventListener("click", () => connectDirectory(false));
+
+const closeFolderGuide = () => $("modal-folder-guide").classList.add("hidden");
+$("btn-close-guide").addEventListener("click", closeFolderGuide);
+$("btn-guide-cancel").addEventListener("click", closeFolderGuide);
+$("btn-guide-proceed").addEventListener("click", async () => {
+  if ($("chk-skip-guide").checked) {
+    skipFolderGuide = true;
+    await db.saveMeta("skipFolderGuide", true);
+  }
+  closeFolderGuide();
+  await openNativeFolderPicker();
+});
 $("btn-sync").addEventListener("click", () => syncFromConnectedHandle());
 $("btn-full-rescan").addEventListener("click", () => syncFromConnectedHandle({ fullRescan: true }));
 $("toggle-auto-watch").addEventListener("change", async (e) => {
@@ -929,6 +958,8 @@ async function init() {
   }
   const savedAutoWatch = await db.getMeta("autoWatch");
   if (typeof savedAutoWatch === "boolean") $("toggle-auto-watch").checked = savedAutoWatch;
+  const savedSkipGuide = await db.getMeta("skipFolderGuide");
+  if (typeof savedSkipGuide === "boolean") skipFolderGuide = savedSkipGuide;
 
   cachedFileEntries = await db.getAllFileCache();
   const lastStats = (await db.getMeta("lastSyncStats")) || {};
