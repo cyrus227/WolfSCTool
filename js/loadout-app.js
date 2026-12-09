@@ -8,6 +8,7 @@ import {
   buildItemMaps, extractShipSlots, getCandidatesForSlot,
   autoBuildShip, simulatePower, computeHeadlineStats, computeShoppingRoute
 } from "./loadout-engine.js";
+import { startVersionWatcher } from "./version-check.js";
 
 const $ = (id) => document.getElementById(id);
 const CART_STORAGE_KEY = "wolfsctool_loadout_cart_v1";
@@ -88,17 +89,18 @@ function formatIsoToLocal(iso) {
 
 async function loadBuildInfo(fallbackIso) {
   const el = $("site-last-updated");
-  if (!el) return;
   try {
-    const res = await fetch("./catalogs/build_info.json", { cache: "no-cache" });
+    const res = await fetch(`./catalogs/build_info.json?t=${Date.now()}`, { cache: "no-store" });
     if (res.ok) {
       const info = await res.json();
       const sha = info.commitSha ? ` (${info.commitSha})` : "";
-      el.textContent = `${formatIsoToLocal(info.builtUtc)}${sha}`;
+      if (el) el.textContent = `${formatIsoToLocal(info.builtUtc)}${sha}`;
+      startVersionWatcher(info);
       return;
     }
   } catch {}
-  if (fallbackIso) el.textContent = formatIsoToLocal(fallbackIso);
+  if (el && fallbackIso) el.textContent = formatIsoToLocal(fallbackIso);
+  startVersionWatcher();
 }
 
 function escapeAttr(str) {

@@ -2,6 +2,7 @@ import { db } from "./db.js";
 import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory, extractMainVersion } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
 import { PRIMARY_RESIDENCES, COMMON_STORAGE_LOCATIONS, prettyLocation } from "./locations.js";
+import { startVersionWatcher } from "./version-check.js";
 
 let DATA = null;
 let dirHandle = null;
@@ -1212,17 +1213,19 @@ async function loadContractRewardsCatalog() {
 
 async function loadBuildInfo() {
   try {
-    const res = await fetch("./catalogs/build_info.json", { cache: "no-cache" });
+    const res = await fetch(`./catalogs/build_info.json?t=${Date.now()}`, { cache: "no-store" });
     if (res.ok) {
       const info = await res.json();
       const sha = info.commitSha ? ` (${info.commitSha})` : "";
       $("site-last-updated").textContent = `${formatIsoToLocal(info.builtUtc)}${sha}`;
+      startVersionWatcher(info);
       return;
     }
   } catch {}
   if (bpCatalog && bpCatalog.fetchedUtc) {
     $("site-last-updated").textContent = formatIsoToLocal(bpCatalog.fetchedUtc);
   }
+  startVersionWatcher();
 }
 
 // ---------- Boot ----------
