@@ -1,11 +1,13 @@
 import { prettyLocation } from "./locations.js";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const RX_TS = /^<(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)>/;
 const RX_SESSION = /\[Trace\]\s+@session:\s+'([^']+)'/;
 const RX_BRANCH = /Branch:\s+(\S+)/;
 const RX_CL = /Changelist:\s+(\d+)/;
+const RX_DBVER = /<SetDatabaseVersion>\s+Database version:\s+(\S+)/;
+const RX_ENVSESS = /\[Trace\]\s+@env_session:\s+'([^']+)'/;
 const RX_CHAR = /<AccountLoginCharacterStatus_Character>.*?\bname\s+(\S+)/;
 const RX_BP = /<SHUDEvent_OnNotification>\s+Added notification "Received Blueprint:\s*([^"]+?)\s*:?\s*"/;
 const RX_REQLOC = /<RequestLocationInventory>.*?Location\[([^\]]+)\]/;
@@ -92,6 +94,8 @@ export async function parseSingleLogFile(file) {
   let sessionId = "";
   let branch = "";
   let changelist = "";
+  let dbVersion = "";
+  let envSession = "";
   let characterName = "";
   let firstTs = "";
   let lastTs = "";
@@ -129,6 +133,16 @@ export async function parseSingleLogFile(file) {
     if (!changelist && line.includes("Changelist:")) {
       const m = RX_CL.exec(line);
       if (m) changelist = m[1];
+      continue;
+    }
+    if (!envSession && line.includes("@env_session:")) {
+      const m = RX_ENVSESS.exec(line);
+      if (m) envSession = m[1];
+      continue;
+    }
+    if (!dbVersion && line.includes("<SetDatabaseVersion>")) {
+      const m = RX_DBVER.exec(line);
+      if (m) dbVersion = m[1];
       continue;
     }
     if (!characterName && line.includes("AccountLoginCharacterStatus_Character")) {
@@ -365,6 +379,12 @@ export async function parseSingleLogFile(file) {
     }
   }
 
+  const effectiveDbVersion = dbVersion || (envSession ? envSession.replace(/^pub-/, "") : branch);
+  const itemsArr = Array.from(itemMap.values());
+  for (const it of itemsArr) {
+    it.dbVersion = effectiveDbVersion;
+  }
+
   return {
     fileName: file.name,
     size: file.size,
@@ -376,13 +396,14 @@ export async function parseSingleLogFile(file) {
       characterName,
       branch,
       changelist,
+      dbVersion: effectiveDbVersion,
       startUtc: firstTs,
       endUtc: lastTs,
       durationMinutes,
       locationsVisited: Array.from(locationsSet)
     },
     blueprintHits,
-    items: Array.from(itemMap.values())
+    items: itemsArr
   };
 }
 
@@ -402,6 +423,7 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   let latestCharacter = "";
   let latestBranch = "";
   let latestChangelist = "";
+  let latestDbVersion = "";
   let latestEndTs = "";
 
   for (const fe of fileEntries) {
@@ -412,15 +434,18 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       if (!prev || s.durationMinutes > prev.durationMinutes) {
         sessionById.set(s.sessionId, s);
       }
+      const sDbVer = s.dbVersion || s.branch || "";
       if (s.endUtc && s.endUtc >= latestEndTs) {
         latestEndTs = s.endUtc;
         if (s.branch) latestBranch = s.branch;
         if (s.changelist) latestChangelist = s.changelist;
+        if (sDbVer) latestDbVersion = sDbVer;
         if (s.characterName) latestCharacter = s.characterName;
       } else {
         if (!latestCharacter && s.characterName) latestCharacter = s.characterName;
         if (!latestBranch && s.branch) latestBranch = s.branch;
         if (!latestChangelist && s.changelist) latestChangelist = s.changelist;
+        if (!latestDbVersion && sDbVer) latestDbVersion = sDbVer;
       }
     }
 
@@ -471,15 +496,16 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   const activeWipeRule =
     latestRule && latestRule.action === "wipe" ? latestRule : null;
 
-  // Collect distinct branches present in logs (ordered chronologically by endUtc)
-  const branchSeen = new Map();
+  // Collect distinct Database Versions (LTP versions) present in logs, ordered chronologically
+  const dbVerSeen = new Map();
   for (const s of sessionById.values()) {
-    if (s.branch) {
-      const prevEnd = branchSeen.get(s.branch) || "";
-      if (!prevEnd || (s.endUtc && s.endUtc > prevEnd)) branchSeen.set(s.branch, s.endUtc || "");
+    const dv = s.dbVersion || s.branch;
+    if (dv) {
+      const prevEnd = dbVerSeen.get(dv) || "";
+      if (!prevEnd || (s.endUtc && s.endUtc > prevEnd)) dbVerSeen.set(dv, s.endUtc || "");
     }
   }
-  const distinctBranches = Array.from(branchSeen.entries())
+  const distinctDbVersions = Array.from(dbVerSeen.entries())
     .sort((a, b) => String(a[1]).localeCompare(String(b[1])))
     .map((e) => e[0]);
 
@@ -494,37 +520,32 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
     let locCode = it.lastLocationCode || "Unknown";
     let sourceType = it.sourceType;
 
-    const isOlderBranch = Boolean(latestBranch && it.branch && it.branch.toLowerCase() !== latestBranch.toLowerCase());
+    const itemDbVer = it.dbVersion || it.branch || "";
+    const isOlderPatch = Boolean(latestDbVersion && itemDbVer && itemDbVer.toLowerCase() !== latestDbVersion.toLowerCase());
 
-    // Patch Transition Rule handling for older-branch items
-    if (isOlderBranch) {
+    // Patch Transition Rule handling for older-patch items
+    if (isOlderPatch) {
       if (activeWipeRule) {
-        // Full wipe: drop every item from before the newest version (blueprints stay untouched!)
         continue;
       }
       if (activeMigrationRule) {
-        // LTP Primary Residence migration:
-        // - Drop old-patch consumables & corpse-lost items
-        // - Move all other active items (including old equipped gear!) to the new Primary Residence
         if (isConsumableClass(it.itemClass) || status === "likely_consumed" || status === "corpse_lost") {
           continue;
         }
         locCode = activeMigrationRule.residenceCode;
         status = "active";
         statusReason = "";
-        sourceType = `改版遷移 (${it.branch} → ${latestBranch})`;
+        sourceType = `改版遷移 (${itemDbVer} → ${latestDbVersion})`;
       } else {
-        // Default behavior when no migration/wipe rule applied
         if (status === "active" && locCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
           continue;
         }
         if (status === "active") {
           status = "old_version";
-          statusReason = `舊版本紀錄 (${it.branch})`;
+          statusReason = `舊版本紀錄 (${itemDbVer})`;
         }
       }
     } else {
-      // Current-branch equipped refresh: retire replaced equipped gear within current patch
       if (status === "active" && locCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
         continue;
       }
@@ -575,7 +596,8 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   // Merge user's manually added items (e.g., ship components not logged in Game.log)
   for (const mi of manualItems) {
     if (!mi || !mi.id) continue;
-    const isOlderManual = Boolean(latestBranch && mi.branch && mi.branch.toLowerCase() !== latestBranch.toLowerCase());
+    const miVer = mi.dbVersion || mi.branch || "";
+    const isOlderManual = Boolean(latestDbVersion && miVer && miVer.toLowerCase() !== latestDbVersion.toLowerCase());
     if (isOlderManual && activeWipeRule) continue;
 
     let locCode = mi.locationCode || "Unknown";
@@ -737,8 +759,9 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       character: latestCharacter,
       branch: latestBranch,
       changelist: latestChangelist,
+      dbVersion: latestDbVersion || latestBranch,
       versionKey,
-      distinctBranches,
+      distinctDbVersions,
       activePatchRule: latestRule,
       lastSyncUtc: syncStats.lastSyncUtc || new Date().toISOString(),
       totalFiles: syncStats.totalFiles != null ? syncStats.totalFiles : fileEntries.length,
