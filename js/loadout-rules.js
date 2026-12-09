@@ -72,9 +72,9 @@ export const DEFAULT_PRESETS = [
     id: "pve",
     name: "PvE 賞金",
     builtin: true,
-    description: "高持續傷害與穩定破盾，適合 VLRT–ERT 賞金任務。",
+    description: "能量高單發 Alpha 與 DPS 平衡（預設偏向 Alpha，免彈藥），適合 VLRT–ERT 賞金任務。",
     allowedSources: ["shop"],
-    weaponStrategy: "energy_dps", // energy_dps | high_vel | ballistic | keep_stock
+    weaponStrategy: "energy_alpha_dps", // energy_alpha_dps | ballistic_alpha_dps | energy_dps | high_vel | ballistic | keep_stock
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,

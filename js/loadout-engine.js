@@ -2,7 +2,8 @@
 
 import { isItemAllowedBySource, normalizeAllowedSources } from "./loadout-rules.js";
 
-const BAD_CLASS_RE = /_Test|_NPC|_AI|_Boss|_Vanduul|_Idris|_Javelin|_Xenothreat|_Tutorial|_Dummy|_mr\d+/i;
+const BAD_CLASS_RE = /_Test|_NPC|_AI|_Boss|_Vanduul|_Idris|_Javelin|_Xenothreat|_Tutorial|_Dummy|_mr\d+|_LowPoly|_Turret\b|_ATLS\b|_SecurityNetwork|_ResistGasclouds|_Piercing\b|_SM_TE\b|_Collector\b|_PUDefenseTurret|_NoAnim\b|_Bengal\b|AAgun_CC/i;
+const SCATTERGUN_RE = /scattergun/i;
 
 export function buildItemMaps(items) {
   const byClass = new Map();
@@ -11,9 +12,11 @@ export function buildItemMaps(items) {
   const cleanItems = [];
 
   for (const it of items) {
-    if (!it || !it.name || it.name.includes("PLACEHOLDER") || BAD_CLASS_RE.test(it.className || "")) continue;
-    cleanItems.push(it);
+    if (!it || !it.name || it.name.includes("PLACEHOLDER")) continue;
+    // Always register byClass so any ship's stock item resolves cleanly
     if (it.className && !byClass.has(it.className)) byClass.set(it.className, it);
+    if (BAD_CLASS_RE.test(it.className || "")) continue;
+    cleanItems.push(it);
     const nl = it.name.toLowerCase();
     if (!byName.has(nl)) byName.set(nl, it);
     if (!byType.has(it.type)) byType.set(it.type, []);
@@ -229,9 +232,20 @@ export function isItemCompatibleWithSlot(item, slot, ship, isMissile = false) {
   return true;
 }
 
+function canonicalItemScore(it, stockClassName = "") {
+  let score = 0;
+  if (stockClassName && it.className === stockClassName) score += 1000;
+  if (it.craftable) score += 100;
+  if (it.buyable) score += 50;
+  const cls = String(it.className || "");
+  if (!/_(left|right|l|r|a|upper|lower|cap|pirate)$/i.test(cls)) score += 20;
+  score -= cls.length * 0.1;
+  return score;
+}
+
 export function getCandidatesForSlot(category, size, itemMaps, allowedSources = "all", slot = null, ship = null, isMissile = false) {
   const pool = itemMaps.byType.get(category) || [];
-  return pool.filter((it) => {
+  const filtered = pool.filter((it) => {
     if (!it.name || /PLACEHOLDER/i.test(it.name)) return false;
     if (Number(it.size) !== Number(size)) return false;
     if (category === "Radar" && (it.name === "Radar" || Number(it.pwrMax) <= 0)) return false;
@@ -243,6 +257,18 @@ export function getCandidatesForSlot(category, size, itemMaps, allowedSources = 
     if (slot && !isItemCompatibleWithSlot(it, slot, ship, isMissile)) return false;
     return isItemAllowedBySource(it, allowedSources);
   });
+
+  // Deduplicate across all component types/sizes by canonical name (preferring craftable/buyable/clean className)
+  const stockCls = slot ? (isMissile ? slot.stockMissile?.className : slot.stockItem?.className) || "" : "";
+  const bestByName = new Map();
+  for (const it of filtered) {
+    const key = String(it.name || "").trim().toLowerCase();
+    const prev = bestByName.get(key);
+    if (!prev || canonicalItemScore(it, stockCls) > canonicalItemScore(prev, stockCls)) {
+      bestByName.set(key, it);
+    }
+  }
+  return [...bestByName.values()];
 }
 
 function getRackSpec(rackItem) {
@@ -257,12 +283,36 @@ export function autoBuildShip(ship, itemMaps, rule) {
   const slots = extractShipSlots(ship, itemMaps);
   const src = normalizeAllowedSources(rule);
 
-  // 1. Weapons
+  // 1. Weapons (auto-build always ignores Scatterguns while keeping them in Swap modal)
+  const isScattergun = (w) => SCATTERGUN_RE.test(w?.itemType || "") || SCATTERGUN_RE.test(w?.name || "");
+  const sortAlphaDpsBalance = (list, useBurst = false) => {
+    const maxDps = Math.max(1, ...list.map((w) => (useBurst ? w.weapon?.burstDps : w.weapon?.sustainedDps) || 0));
+    const maxAlpha = Math.max(1, ...list.map((w) => w.weapon?.alpha || 0));
+    return list.sort((a, b) => {
+      const da = ((useBurst ? a.weapon?.burstDps : a.weapon?.sustainedDps) || 0) / maxDps;
+      const db = ((useBurst ? b.weapon?.burstDps : b.weapon?.sustainedDps) || 0) / maxDps;
+      const aa = (a.weapon?.alpha || 0) / maxAlpha;
+      const ab = (b.weapon?.alpha || 0) / maxAlpha;
+      const sa = 0.35 * da + 0.65 * aa;
+      const sb = 0.35 * db + 0.65 * ab;
+      return sb - sa || (b.weapon?.alpha || 0) - (a.weapon?.alpha || 0);
+    });
+  };
+
   const wpnSlots = slots.filter((s) => s.category === "WeaponGun" && s.editable);
   if (rule.weaponStrategy !== "keep_stock" && wpnSlots.length) {
     for (const s of wpnSlots) {
-      let cands = getCandidatesForSlot("WeaponGun", s.size, itemMaps, src, s, ship, false).filter((w) => w.weapon && w.weapon.sustainedDps > 0);
-      if (rule.weaponStrategy === "energy_dps") {
+      let cands = getCandidatesForSlot("WeaponGun", s.size, itemMaps, src, s, ship, false)
+        .filter((w) => w.weapon && w.weapon.sustainedDps > 0 && !isScattergun(w));
+      if (rule.weaponStrategy === "energy_alpha_dps") {
+        const energy = cands.filter((w) => (w.weapon.dmgEnergy || 0) > 0 && (w.weapon.dmgPhysical || 0) === 0);
+        if (energy.length) cands = energy;
+        sortAlphaDpsBalance(cands, false);
+      } else if (rule.weaponStrategy === "ballistic_alpha_dps") {
+        const ball = cands.filter((w) => (w.weapon.dmgPhysical || 0) > 0);
+        if (ball.length) cands = ball;
+        sortAlphaDpsBalance(cands, true);
+      } else if (rule.weaponStrategy === "energy_dps") {
         const energy = cands.filter((w) => (w.weapon.dmgEnergy || 0) > 0 && (w.weapon.dmgPhysical || 0) === 0);
         if (energy.length) cands = energy;
         cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
@@ -281,12 +331,17 @@ export function autoBuildShip(ship, itemMaps, rule) {
     if (rule.matchVelocity && wpnSlots.length > 1) {
       const largest = [...wpnSlots].sort((a, b) => b.size - a.size)[0];
       const targetVel = largest?.item?.weapon?.speed || 0;
+      const isBallisticMode = rule.weaponStrategy === "ballistic" || rule.weaponStrategy === "ballistic_alpha_dps";
       if (targetVel > 0) {
         for (const s of wpnSlots) {
           if (Math.abs((s.item?.weapon?.speed || 0) - targetVel) > 160) {
             const cands = getCandidatesForSlot("WeaponGun", s.size, itemMaps, src, s, ship, false)
-              .filter((w) => w.weapon && Math.abs((w.weapon.speed || 0) - targetVel) <= 160 && (w.weapon.dmgEnergy || 0) > 0)
-              .sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
+              .filter((w) => w.weapon && !isScattergun(w) && Math.abs((w.weapon.speed || 0) - targetVel) <= 160 && (isBallisticMode ? (w.weapon.dmgPhysical || 0) > 0 : (w.weapon.dmgEnergy || 0) > 0));
+            if (rule.weaponStrategy === "energy_alpha_dps" || rule.weaponStrategy === "ballistic_alpha_dps") {
+              sortAlphaDpsBalance(cands, isBallisticMode);
+            } else {
+              cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
+            }
             if (cands[0]) s.item = cands[0];
           }
         }

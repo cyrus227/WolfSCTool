@@ -254,7 +254,7 @@ function formatSlotStats(s) {
   const it = s.item;
   if (!it) return "--";
   if (s.category === "WeaponGun" && it.weapon) {
-    return `${fmtNum(Math.round(it.weapon.burstDps))} / ${fmtNum(Math.round(it.weapon.sustainedDps))} DPS · ${fmtNum(Math.round(it.weapon.speed))} m/s`;
+    return `${fmtNum(Math.round(it.weapon.burstDps))} / ${fmtNum(Math.round(it.weapon.sustainedDps))} DPS · Alpha ${fmtNum(Math.round(it.weapon.alpha || 0))} · ${fmtNum(Math.round(it.weapon.speed))} m/s`;
   }
   if (s.category === "MissileLauncher") {
     const m = s.missileItem;
@@ -430,7 +430,7 @@ function renderPowerAndKpis() {
   $("kpi-dps-burst").textContent = fmtNum(stats.burstDps);
   $("kpi-dps-sust").textContent = fmtNum(stats.sustainedDps);
   $("kpi-dps-vel").textContent = stats.vels.length
-    ? `彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（完全一致）" : ""}`
+    ? `Σ Alpha ${fmtNum(stats.alpha)} · 彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（一致）" : ""}`
     : "無主武器";
   $("kpi-shd-hp").textContent = fmtNum(stats.shieldHp);
   $("kpi-shd-regen").textContent = `${fmtNum(stats.shieldRegen)} hp/s 回充`;
@@ -1241,6 +1241,7 @@ function getSwapStatColumns(cat) {
       cols: [
         { key: "sust", label: "持續 DPS", align: "right", defaultDir: "desc", val: (it) => it.weapon?.sustainedDps || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.sustainedDps || 0)) },
         { key: "burst", label: "爆發 DPS", align: "right", defaultDir: "desc", val: (it) => it.weapon?.burstDps || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.burstDps || 0)) },
+        { key: "alpha", label: "單發 Alpha", align: "right", defaultDir: "desc", val: (it) => it.weapon?.alpha || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.alpha || 0)) },
         { key: "speed", label: "彈速 (m/s)", align: "right", defaultDir: "desc", val: (it) => it.weapon?.speed || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.speed || 0)) },
         { key: "range", label: "射程 (m)", align: "right", defaultDir: "desc", val: (it) => it.weapon?.range || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.range || 0)) }
       ]
