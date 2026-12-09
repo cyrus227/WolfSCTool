@@ -400,7 +400,27 @@ function renderSlots() {
   }
 }
 
+function renderEmptyShipState() {
+  state.buildMode = "auto";
+  renderBuildSwitch();
+  $("ship-meta-badges").innerHTML = `<span class="meta-sub" style="margin:0;">請先搜尋並選擇一艘艦船開始配裝</span>`;
+  $("lo-slots-tbody").innerHTML = `<tr><td colspan="5" style="text-align:center;padding:28px;" class="meta-sub">尚未選擇艦船，請點擊上方搜尋框挑選艦船（或從「📂 我的配裝」載入既有存檔）。</td></tr>`;
+  $("lo-route-tbody").innerHTML = "";
+  $("lo-loot-box").textContent = "";
+  $("route-summary-sub").textContent = "請先選擇艦船";
+  if ($("btn-add-all-cart")) $("btn-add-all-cart").disabled = true;
+  $("pwr-pip-list").innerHTML = `<div class="meta-sub" style="grid-column:1/-1;text-align:center;padding:24px 0;">選擇艦船後即可即時模擬電力與 EM</div>`;
+  $("pwr-total-val").textContent = "-- / --";
+  $("pwr-cool-val").textContent = "--%";
+  $("pwr-em-val").textContent = "--";
+  $("pwr-verdict-box").textContent = "";
+}
+
 function renderPowerAndKpis() {
+  if (!state.ship) {
+    renderEmptyShipState();
+    return;
+  }
   const rule = getActiveRule();
   const stats = computeHeadlineStats(state.ship, state.slots);
   const route = computeShoppingRoute(state.slots, rule.routeStrategy);
@@ -1578,6 +1598,7 @@ function loadFromHash() {
 }
 
 function buildMarkdownReport() {
+  if (!state.ship) return "";
   const rule = getActiveRule();
   const stats = computeHeadlineStats(state.ship, state.slots);
   const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
@@ -1707,11 +1728,13 @@ async function init() {
     };
 
     $("btn-copy-url").onclick = async () => {
+      if (!state.ship) { showToast("請先選擇一艘艦船"); return; }
       syncUrlHash();
       await navigator.clipboard.writeText(location.href);
       showToast("已複製配裝分享網址！");
     };
     $("btn-copy-md").onclick = async () => {
+      if (!state.ship) { showToast("請先選擇一艘艦船"); return; }
       await navigator.clipboard.writeText(buildMarkdownReport());
       showToast("已複製繁中 Markdown 配裝報告！");
     };
@@ -1841,8 +1864,7 @@ async function init() {
 
     renderPresets();
     if (!loadFromHash()) {
-      const def = state.ships.find((s) => s.className === "ORIG_m80") || state.ships.find((s) => s.name.includes("Gladius")) || state.ships[0];
-      if (def) selectShip(def, true);
+      renderEmptyShipState();
     }
   } catch (err) {
     $("lo-patch-pill").textContent = "載入失敗";
