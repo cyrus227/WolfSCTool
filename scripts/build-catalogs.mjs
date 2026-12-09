@@ -85,3 +85,10 @@ async function buildItems() {
 
 await buildBlueprints();
 await buildItems();
+
+const buildInfo = {
+  builtUtc: new Date().toISOString(),
+  commitSha: (process.env.GITHUB_SHA || "").slice(0, 7)
+};
+fs.writeFileSync(path.join(OUT_DIR, "build_info.json"), JSON.stringify(buildInfo), "utf8");
+console.log("Wrote build_info.json:", buildInfo);
