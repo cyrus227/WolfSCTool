@@ -10,14 +10,22 @@
   <div class="app-shell">
     <!-- Top Bar -->
     <header class="topbar">
-      <div class="topbar-left">
-        <div class="brand-row">
-          <h1 class="brand-title">WolfSCTool</h1>
-          <span id="meta-version" class="pill pill-indigo">尚未載入 Log</span>
-          <span id="meta-char" class="pill pill-muted">--</span>
-          <span id="watch-badge" class="pill pill-muted">未連線資料夾</span>
+      <div class="topbar-head">
+        <div class="topbar-left">
+          <div class="brand-row">
+            <h1 class="brand-title">WolfSCTool</h1>
+            <span id="meta-version" class="pill pill-indigo">尚未載入 Log</span>
+            <span id="meta-char" class="pill pill-muted">--</span>
+            <span id="watch-badge" class="pill pill-muted">未連線資料夾</span>
+          </div>
+          <div id="meta-sync" class="meta-sub">所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路</div>
         </div>
-        <div id="meta-sync" class="meta-sub">所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路</div>
+        <nav class="site-nav" aria-label="主要功能切換">
+          <div class="site-nav-group">
+            <a href="./index.html" class="site-nav-btn active" aria-current="page">Log 儀表板</a>
+            <a href="./loadout.html" class="site-nav-btn">艦船配裝器</a>
+          </div>
+        </nav>
       </div>
       <div class="topbar-actions">
         <div class="search-wrap">
@@ -190,7 +198,7 @@
 
     <!-- TAB 3: CONTRACTS -->
     <section id="tab-contracts" class="tab-panel">
-      <div class="kpi-grid" style="margin-bottom:16px;">
+      <div class="kpi-grid kpi-grid-6" style="margin-bottom:16px;">
         <div class="card kpi-card">
           <div class="kpi-label">總接取合約</div>
           <div class="kpi-value"><span id="kpi-ct-accepted">0</span> <span class="kpi-unit">筆</span></div>
@@ -207,13 +215,23 @@
           <div class="kpi-label">合約完成率</div>
           <div class="kpi-value"><span id="kpi-ct-rate">0</span> <span class="kpi-unit">%</span></div>
         </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">預估總收入</div>
+          <div class="kpi-value"><span id="kpi-ct-auec">0</span> <span class="kpi-unit">aUEC</span></div>
+          <div class="kpi-sub" id="kpi-ct-matched">來源 scmdb.net</div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">預估平均時薪</div>
+          <div class="kpi-value"><span id="kpi-ct-hourly">0</span> <span class="kpi-unit">aUEC/hr</span></div>
+          <div class="kpi-sub">依總遊玩時數換算</div>
+        </div>
       </div>
 
       <div class="card panel-card" style="margin-bottom:16px;">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">最常刷合約排行榜</h2>
-            <div class="meta-sub">依完成與接取次數排序，自動標註該合約曾掉落的藍圖數量</div>
+            <div class="meta-sub">依完成與接取次數排序，自動比對 scmdb.net 獎金（同名多階級以平均值估算，可直接微調單次獎金）</div>
           </div>
         </div>
         <div class="table-wrap">
@@ -221,10 +239,12 @@
             <thead>
               <tr>
                 <th>合約名稱</th>
-                <th style="width: 90px;">接取</th>
-                <th style="width: 90px;">完成</th>
-                <th style="width: 90px;">失敗</th>
-                <th style="width: 110px;">藍圖掉落</th>
+                <th style="width: 72px;">接取</th>
+                <th style="width: 72px;">完成</th>
+                <th style="width: 72px;">失敗</th>
+                <th style="width: 96px;">藍圖掉落</th>
+                <th style="width: 190px; text-align: right;">單次獎金 (aUEC)</th>
+                <th style="width: 130px; text-align: right;">預估小計</th>
               </tr>
             </thead>
             <tbody id="contracts-top-tbody"></tbody>
@@ -377,6 +397,7 @@
         <span>資料來源：</span>
         <a href="https://github.com/StarCitizenWiki/scunpacked-data" target="_blank" rel="noopener noreferrer">StarCitizenWiki / scunpacked-data</a>（全藍圖與 22,500+ 官方物品名稱，每日自動更新）·
         <a href="https://finder.cstone.space/" target="_blank" rel="noopener noreferrer">Cornerstone Universal Item Finder</a>（商店與物品詳情查詢連結）·
+        <a href="https://scmdb.net/" target="_blank" rel="noopener noreferrer">SCMDB</a>（合約任務預估獎金資料，每日自動更新）·
         <span>本機 <code>StarCitizen\LIVE\Game.log</code> 與 <code>logbackups</code>（個人紀錄僅存於瀏覽器 IndexedDB，不經任何伺服器）</span>
       </div>
     </footer>

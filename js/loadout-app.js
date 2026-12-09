@@ -1,0 +1,1853 @@
+import {
+  loadRules, saveRules, resetDefaultRules, cloneRule,
+  SOURCE_OPTIONS, ALL_SOURCE_IDS, PRIORITY_LABELS,
+  normalizeAllowedSources, getItemSourceTag, getItemSourceBadges,
+  getItemStockShips, getCstoneUrl, getFleetYardsBlueprintUrl, formatSourcesSummary
+} from "./loadout-rules.js";
+import {
+  buildItemMaps, extractShipSlots, getCandidatesForSlot,
+  autoBuildShip, simulatePower, computeHeadlineStats, computeShoppingRoute
+} from "./loadout-engine.js";
+
+const $ = (id) => document.getElementById(id);
+const CART_STORAGE_KEY = "wolfsctool_loadout_cart_v1";
+const SAVED_LOADOUTS_KEY = "wolfsctool_saved_loadouts_v1";
+
+function loadSavedLoadouts() {
+  try {
+    const raw = localStorage.getItem(SAVED_LOADOUTS_KEY);
+    const arr = JSON.parse(raw || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSavedLoadouts(list) {
+  localStorage.setItem(SAVED_LOADOUTS_KEY, JSON.stringify(list));
+}
+
+function loadCart() {
+  try {
+    const raw = localStorage.getItem(CART_STORAGE_KEY);
+    const arr = JSON.parse(raw || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCart(cart) {
+  localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
+}
+
+const state = {
+  ships: [],
+  itemMaps: null,
+  patch: "--",
+  rules: loadRules(),
+  activeRuleId: "pve",
+  ship: null,
+  slots: [],
+  powerMode: "scm",
+  buildMode: "auto", // auto | stock | custom
+  manualPips: null,
+  swapSlotId: null,
+  swapIsMissile: false,
+  swapSort: { key: null, dir: "desc" },
+  lastRoute: { hubs: [], lines: [], totalCost: 0, lootItems: [] },
+  cart: loadCart(),
+  cartGroupBy: "hub", // hub | ship
+  savedLoadouts: loadSavedLoadouts(),
+  editPrio: []
+};
+
+function showToast(msg) {
+  const el = $("lo-toast");
+  el.textContent = msg;
+  el.classList.remove("hidden");
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+}
+
+function getActiveRule() {
+  return state.rules.find((r) => r.id === state.activeRuleId) || state.rules[0];
+}
+
+function fmtNum(n) {
+  return Number(n || 0).toLocaleString("en-US");
+}
+
+function formatIsoToLocal(iso) {
+  if (!iso) return "--";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const pad = (x) => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+async function loadBuildInfo(fallbackIso) {
+  const el = $("site-last-updated");
+  if (!el) return;
+  try {
+    const res = await fetch("./catalogs/build_info.json", { cache: "no-cache" });
+    if (res.ok) {
+      const info = await res.json();
+      const sha = info.commitSha ? ` (${info.commitSha})` : "";
+      el.textContent = `${formatIsoToLocal(info.builtUtc)}${sha}`;
+      return;
+    }
+  } catch {}
+  if (fallbackIso) el.textContent = formatIsoToLocal(fallbackIso);
+}
+
+function escapeAttr(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function craftWrenchHtml(item) {
+  if (!item?.craftable) return "";
+  const url = getFleetYardsBlueprintUrl(item);
+  if (!url) return `<span class="craft-wrench" title="可製作（具有官方藍圖）">🔧</span>`;
+  return `<a class="craft-wrench" href="${url}" target="_blank" rel="noopener noreferrer" title="可製作（有藍圖）— 點擊前往 FleetYards 藍圖頁">🔧</a>`;
+}
+
+function cstoneMiniHtml(item) {
+  const url = getCstoneUrl(item);
+  if (!url) return "";
+  return `<a class="cstone-mini" href="${url}" target="_blank" rel="noopener noreferrer" title="在 Cornerstone Item Finder 開啟">CStone ↗</a>`;
+}
+
+function stockShipsHintHtml(item, maxShow = 4) {
+  const ships = getItemStockShips(item);
+  if (!ships.length) return "";
+  const shown = ships.slice(0, maxShow).join("、");
+  const tail = ships.length > maxShow ? ` 等 ${ships.length} 艘` : "";
+  return `<div class="stock-ships-sub">原廠見於：${escapeAttr(shown)}${tail}</div>`;
+}
+
+function renderExpandedBadgesHtml(item) {
+  const badges = getItemSourceBadges(item);
+  return `<div class="src-badge-group">${badges.map((b) => `<span class="src-badge src-${b.kind}" title="${escapeAttr(b.label)}">${b.short}</span>`).join("")}</div>`;
+}
+
+function summarizeRule(r) {
+  const prioStr = (r.powerPriority || []).map((k) => PRIORITY_LABELS[k].split(" ")[0]).join(" → ");
+  const flags = [
+    formatSourcesSummary(r.allowedSources),
+    r.largestMissileRack ? "最大飛彈架" : null,
+    r.emMissilesS1S3 ? "S1-S3 EM 飛彈" : null,
+    r.keepStockPP ? "發電夠用留原廠" : null,
+    r.removeRedundantCooler ? "單冷卻足夠拆第2顆" : null,
+    r.stealthDualMode ? "雙模式隱匿" : null,
+    r.routeStrategy === "fewest_stops" ? "最少跑點優先" : "最低總價優先"
+  ].filter(Boolean);
+  return `目前規則【${r.name}】：${flags.join(" · ")} ｜ 電力優先序：維生(${r.lifeSupportPips ?? 1}) → ${prioStr}`;
+}
+
+function renderPresets() {
+  const bar = $("preset-bar");
+  bar.innerHTML = "";
+  for (const r of state.rules) {
+    const btn = document.createElement("button");
+    btn.className = `preset-pill ${r.id === state.activeRuleId ? "active" : ""}`;
+    btn.textContent = r.name;
+    btn.onclick = () => {
+      state.activeRuleId = r.id;
+      state.powerMode = r.stealthDualMode ? "sneak_scm" : "scm";
+      state.manualPips = null;
+      applyAutoBuild();
+    };
+    bar.appendChild(btn);
+  }
+  const addBtn = document.createElement("button");
+  addBtn.className = "preset-pill";
+  addBtn.textContent = "+ 自訂規則";
+  addBtn.onclick = () => openRuleModal(true);
+  bar.appendChild(addBtn);
+
+  $("active-rule-summary").textContent = summarizeRule(getActiveRule());
+}
+
+function renderShipDropdown(query = "") {
+  const dd = $("ship-dropdown");
+  const q = query.trim().toLowerCase();
+  const list = state.ships
+    .filter((s) => !q || s.name.toLowerCase().includes(q) || (s.className || "").toLowerCase().includes(q))
+    .slice(0, 40);
+  dd.innerHTML = "";
+  if (!list.length) {
+    dd.innerHTML = `<div class="ship-opt"><span class="ship-opt-meta">找不到符合「${query}」的艦船</span></div>`;
+  } else {
+    for (const sh of list) {
+      const div = document.createElement("div");
+      div.className = `ship-opt ${state.ship?.className === sh.className ? "active" : ""}`;
+      div.innerHTML = `<span><strong>${sh.name}</strong></span><span class="ship-opt-meta">S${sh.size} · ${sh.role || "--"} · ${sh.cargo || 0} SCU</span>`;
+      div.onmousedown = (e) => {
+        e.preventDefault();
+        selectShip(sh);
+        dd.classList.add("hidden");
+      };
+      dd.appendChild(div);
+    }
+  }
+  dd.classList.remove("hidden");
+}
+
+function selectShip(ship, runAuto = true) {
+  state.ship = ship;
+  $("ship-search-input").value = ship.name;
+  $("ship-meta-badges").innerHTML = `
+    <span class="pill pill-muted">S${ship.size}</span>
+    <span class="pill pill-muted">${ship.role || "--"}</span>
+    <span class="pill pill-muted">船員 ${ship.crew || 1}</span>
+    <span class="pill pill-muted">${ship.cargo || 0} SCU</span>
+    <span class="pill pill-muted">QT 油箱 ${fmtNum(ship.qtFuel)}</span>
+  `;
+  state.manualPips = null;
+  if (runAuto) {
+    applyAutoBuild();
+  } else {
+    renderAll();
+  }
+}
+
+function renderBuildSwitch() {
+  const btnAuto = $("btn-auto-build");
+  const btnStock = $("btn-reset-stock");
+  const pill = $("build-tweaked-pill");
+  if (btnAuto) btnAuto.classList.toggle("active", state.buildMode === "auto");
+  if (btnStock) btnStock.classList.toggle("active", state.buildMode === "stock");
+  if (pill) pill.classList.toggle("hidden", state.buildMode !== "custom");
+}
+
+function applyAutoBuild() {
+  if (!state.ship) return;
+  const rule = getActiveRule();
+  state.slots = autoBuildShip(state.ship, state.itemMaps, rule);
+  state.buildMode = "auto";
+  state.manualPips = null;
+  if (rule.stealthDualMode && state.powerMode === "scm") state.powerMode = "sneak_scm";
+  renderPresets();
+  renderAll();
+  syncUrlHash();
+}
+
+function resetStock() {
+  if (!state.ship) return;
+  state.slots = extractShipSlots(state.ship, state.itemMaps);
+  state.buildMode = "stock";
+  state.manualPips = null;
+  renderAll();
+  syncUrlHash();
+  showToast("已還原為原廠配置");
+}
+
+function formatSlotStats(s) {
+  if (s.removed) return "已移除（省電／減重）";
+  const it = s.item;
+  if (!it) return "--";
+  if (s.category === "WeaponGun" && it.weapon) {
+    return `${fmtNum(Math.round(it.weapon.burstDps))} / ${fmtNum(Math.round(it.weapon.sustainedDps))} DPS · ${fmtNum(Math.round(it.weapon.speed))} m/s`;
+  }
+  if (s.category === "MissileLauncher") {
+    const m = s.missileItem;
+    const dmg = m?.missile ? fmtNum(m.missile.damage * (s.missileCount || 1)) : 0;
+    const sig = m?.missile?.signal ? m.missile.signal.slice(0, 2).toUpperCase() : "";
+    return `${s.missileCount}×S${s.missileSize} ${m ? m.name : "--"} (${sig} ${dmg} dmg)`;
+  }
+  if (s.category === "Shield" && it.shield) {
+    return `${fmtNum(Math.round(it.shield.hp))} HP · ${fmtNum(Math.round(it.shield.regen))}/s · ${it.pwrMax}p`;
+  }
+  if (s.category === "PowerPlant") {
+    return `產電 ${it.pwrGen}p · EM ${fmtNum(it.emMax)}`;
+  }
+  if (s.category === "Cooler") {
+    return `${it.coolGen} cool/s · ${it.pwrMax}p · EM ${fmtNum(it.emMin)}`;
+  }
+  if (s.category === "QuantumDrive") {
+    return `Spool ${it.quantum?.spool || "--"}s · ${it.pwrMax}p · EM ${fmtNum(it.emMax)}`;
+  }
+  if (s.category === "Radar") {
+    const aa = it.radar?.AimAssist;
+    return `Pwr ${it.pwrMin}-${it.pwrMax} · Aim ${fmtNum(aa?.DistanceMinAssignment || 0)}-${fmtNum(aa?.DistanceMaxAssignment || 0)}m · EM ${fmtNum(it.emMin)}`;
+  }
+  return "--";
+}
+
+const SLOT_GROUP_META = {
+  WeaponGun:       { group: "weapons", groupLabel: "武器系統", order: 1 },
+  MissileLauncher: { group: "missiles", groupLabel: "飛彈系統", order: 2 },
+  Shield:          { group: "core", groupLabel: "核心系統", order: 3 },
+  PowerPlant:      { group: "core", groupLabel: "核心系統", order: 4 },
+  Cooler:          { group: "core", groupLabel: "核心系統", order: 5 },
+  QuantumDrive:    { group: "core", groupLabel: "核心系統", order: 6 },
+  Radar:           { group: "core", groupLabel: "核心系統", order: 7 }
+};
+
+function getSlotSortRank(s) {
+  const meta = SLOT_GROUP_META[s.category] || { group: "other", groupLabel: "其他系統", order: 99 };
+  const isTurret = s.category === "WeaponGun" && /砲塔/.test(s.label || "") ? 1 : 0;
+  return { ...meta, isTurret };
+}
+
+function renderSlots() {
+  const tbody = $("lo-slots-tbody");
+  tbody.innerHTML = "";
+  const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
+
+  const orderedSlots = state.slots
+    .map((s, origIdx) => ({ s, origIdx, rank: getSlotSortRank(s) }))
+    .sort((a, b) =>
+      a.rank.order - b.rank.order ||
+      a.rank.isTurret - b.rank.isTurret ||
+      (Number(b.s.size) || 0) - (Number(a.s.size) || 0) ||
+      a.origIdx - b.origIdx
+    );
+
+  let lastGroup = null;
+  for (const { s, rank } of orderedSlots) {
+    if (rank.group !== lastGroup) {
+      lastGroup = rank.group;
+      const gTr = document.createElement("tr");
+      gTr.className = "slot-group-row";
+      gTr.innerHTML = `<td colspan="5">${rank.groupLabel}</td>`;
+      tbody.appendChild(gTr);
+    }
+    const changed = s.removed || (s.item?.className !== s.stockItem?.className) || (s.category === "MissileLauncher" && s.missileItem?.className !== s.stockMissile?.className);
+    const tr = document.createElement("tr");
+    const canSwapMain = !!s.editable;
+    const canSwapMissile = s.category === "MissileLauncher" && s.missileEditable !== false;
+    const isLockedSlot = !canSwapMain && !canSwapMissile;
+    tr.className = `slot-row ${changed ? "is-changed" : ""} ${s.removed ? "is-removed" : ""} ${isLockedSlot ? "is-locked" : ""}`;
+    const src = s.removed ? { label: "已移除", kind: "muted", title: "" } : getItemSourceTag(s.item);
+    const nameHtml = s.removed
+      ? `<em>（空槽 — 已移除原廠 ${s.stockItem?.name || ""}）</em>`
+      : `${craftWrenchHtml(s.item)}<strong>${s.item?.name || "--"}</strong> <span class="meta-sub">[S${s.size}${s.item?.itemClass ? " " + s.item.itemClass : ""}]</span>`;
+
+    let actionHtml = canSwapMain
+      ? `<button class="btn btn-secondary btn-sm" data-act="swap">更換</button>`
+      : `<span class="pill pill-muted" title="此槽位在遊戲中為原廠鎖定（Editable: false），無法更換">🔒 原廠鎖定</span>`;
+    if (s.category === "MissileLauncher") {
+      if (canSwapMain || canSwapMissile) {
+        actionHtml = `${canSwapMain ? `<button class="btn btn-secondary btn-sm" data-act="swap">架</button> ` : ""}${canSwapMissile ? `<button class="btn btn-secondary btn-sm" data-act="missile">彈</button>` : ""}`;
+      }
+    } else if (s.category === "Cooler" && coolerCount >= 2 && canSwapMain) {
+      actionHtml = s.removed
+        ? `<button class="btn btn-secondary btn-sm" data-act="restore">裝回</button>`
+        : `<button class="btn btn-secondary btn-sm" data-act="swap">換</button> <button class="btn btn-secondary btn-sm" data-act="remove">拆</button>`;
+    }
+
+    if (changed && !isLockedSlot) {
+      const stockTitle = s.category === "MissileLauncher"
+        ? `還原為原廠：${s.stockItem?.name || "--"}${s.stockMissile ? ` + ${s.stockMissile.name}` : ""}`
+        : `還原為原廠：${s.stockItem?.name || "--"}`;
+      actionHtml += ` <button class="btn btn-secondary btn-sm" data-act="stock" title="${escapeAttr(stockTitle)}">↺ 原廠</button>`;
+    }
+
+    tr.innerHTML = `
+      <td>${s.label}</td>
+      <td>${nameHtml}</td>
+      <td><span class="src-badge src-${src.kind}" title="${escapeAttr(src.title)}">${src.label}</span></td>
+      <td class="meta-sub" style="color:var(--text);">${formatSlotStats(s)}</td>
+      <td style="white-space:nowrap;">${actionHtml}</td>
+    `;
+
+    tr.onclick = (e) => {
+      if (e.target.closest("a")) return;
+      const btn = e.target.closest("button");
+      const act = btn?.dataset?.act || "swap";
+      if (act === "stock") {
+        s.removed = false;
+        s.item = s.stockItem;
+        if (s.category === "MissileLauncher") {
+          s.missileItem = s.stockMissile;
+          const m = String(s.stockItem?.name || "").match(/MSD-(\d)(\d)(\d)/i);
+          if (m) { s.missileCount = Number(m[2]); s.missileSize = Number(m[3]); }
+          else if (s.stockMissile?.size) { s.missileSize = Number(s.stockMissile.size); }
+        }
+        state.buildMode = "custom";
+        state.manualPips = null;
+        renderAll();
+        syncUrlHash();
+        return;
+      }
+      if (act === "remove") {
+        s.removed = true;
+        state.buildMode = "custom";
+        state.manualPips = null;
+        renderAll();
+        syncUrlHash();
+      } else if (act === "restore") {
+        s.removed = false;
+        state.buildMode = "custom";
+        state.manualPips = null;
+        renderAll();
+        syncUrlHash();
+      } else if (act === "missile" && canSwapMissile) {
+        openSwapModal(s, true);
+      } else if (canSwapMain) {
+        openSwapModal(s, false);
+      } else if (canSwapMissile) {
+        openSwapModal(s, true);
+      }
+    };
+    tbody.appendChild(tr);
+  }
+}
+
+function renderPowerAndKpis() {
+  const rule = getActiveRule();
+  const stats = computeHeadlineStats(state.ship, state.slots);
+  const route = computeShoppingRoute(state.slots, rule.routeStrategy);
+
+  $("kpi-dps-burst").textContent = fmtNum(stats.burstDps);
+  $("kpi-dps-sust").textContent = fmtNum(stats.sustainedDps);
+  $("kpi-dps-vel").textContent = stats.vels.length
+    ? `彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（完全一致）" : ""}`
+    : "無主武器";
+  $("kpi-shd-hp").textContent = fmtNum(stats.shieldHp);
+  $("kpi-shd-regen").textContent = `${fmtNum(stats.shieldRegen)} hp/s 回充`;
+  $("kpi-msl-dmg").textContent = fmtNum(stats.missileDmg);
+  $("kpi-qt-info").textContent = `QT: ${stats.qtName}${stats.qtSpool ? ` (Spool ${stats.qtSpool}s)` : ""} · ${stats.missileTotalCount} 枚飛彈`;
+  $("kpi-shop-cost").textContent = fmtNum(route.totalCost);
+  $("kpi-shop-stops").textContent = route.hubs.length
+    ? `${route.hubs.length} 個地點（${route.hubs.join(" + ")}）`
+    : "0 個地點（免購買）";
+
+  // Shopping route table
+  state.lastRoute = route;
+  $("route-strategy-badge").textContent = rule.routeStrategy === "fewest_stops" ? "最少跑點優先" : "最低總價優先";
+  $("route-summary-sub").textContent = route.lines.length
+    ? `共 ${route.lines.reduce((a, l) => a + l.qty, 0)} 件組件，集中於 ${route.hubs.length} 個地點（${route.hubs.join(" + ")}），總計 ${fmtNum(route.totalCost)} aUEC`
+    : "所有裝備皆為原廠或掉落，無須商店採購。";
+
+  const addAllBtn = $("btn-add-all-cart");
+  if (addAllBtn) {
+    addAllBtn.disabled = route.lines.length === 0 && route.lootItems.length === 0;
+  }
+
+  const rTbody = $("lo-route-tbody");
+  rTbody.innerHTML = "";
+  for (const l of route.lines) {
+    const inCart = isInCart(state.ship?.className, l.name);
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${l.qty}</td>
+      <td><strong>${l.name}</strong></td>
+      <td>${l.shop} <span class="meta-sub">(${l.location})</span></td>
+      <td style="text-align:right;">${fmtNum(l.unitPrice)}</td>
+      <td style="text-align:right;"><strong>${fmtNum(l.subtotal)}</strong></td>
+      <td style="text-align:center;">
+        <button type="button" class="btn ${inCart ? "btn-secondary" : "btn-primary"} btn-sm" data-add-shop="${escapeAttr(l.name)}">${inCart ? "已加入" : "+ 加入"}</button>
+      </td>
+    `;
+    const btn = tr.querySelector("button[data-add-shop]");
+    if (btn) {
+      btn.onclick = () => {
+        addShopLineToCart(l);
+        renderPowerAndKpis();
+      };
+    }
+    rTbody.appendChild(tr);
+  }
+  if (route.lootItems.length) {
+    const itemsHtml = route.lootItems.map((x, idx) => {
+      const it = x.item;
+      const inCart = isInCart(state.ship?.className, it.name);
+      return `
+        <div class="loot-acq-item">
+          <div>
+            <strong>${x.qty}×</strong> ${craftWrenchHtml(it)}<strong>${it.name}</strong>${cstoneMiniHtml(it)}
+            ${stockShipsHintHtml(it, 5)}
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            ${renderExpandedBadgesHtml(it)}
+            <button type="button" class="btn ${inCart ? "btn-secondary" : "btn-primary"} btn-sm" data-add-loot-idx="${idx}">${inCart ? "已加入" : "+ 加入"}</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+    $("lo-loot-box").innerHTML = `
+      <div style="margin-top:8px;">
+        <strong>非商店／掉落組件取得地點（不計入預算）：</strong>
+        <div class="loot-acq-list">${itemsHtml}</div>
+      </div>
+    `;
+    $("lo-loot-box").querySelectorAll("button[data-add-loot-idx]").forEach((btn) => {
+      btn.onclick = () => {
+        const entry = route.lootItems[Number(btn.dataset.addLootIdx)];
+        if (entry) {
+          addLootEntryToCart(entry);
+          renderPowerAndKpis();
+        }
+      };
+    });
+  } else {
+    $("lo-loot-box").textContent = "";
+  }
+
+  // Power simulation
+  const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
+  document.querySelectorAll("#pwr-mode-tabs .mode-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.mode === state.powerMode);
+  });
+
+  // Dual profile comparison strip for stealth builds
+  const dualStrip = $("dual-profile-strip");
+  if (rule.stealthDualMode) {
+    const sScm = simulatePower(state.ship, state.slots, state.itemMaps, rule, "sneak_scm");
+    const sNav = simulatePower(state.ship, state.slots, state.itemMaps, rule, "sneak_nav");
+    const cScm = simulatePower(state.ship, state.slots, state.itemMaps, rule, "scm");
+    dualStrip.classList.remove("hidden");
+    dualStrip.innerHTML = `
+      <div class="dual-box"><strong>潛行 SCM</strong>EM ~${fmtNum(sScm.estEm)} · ${sScm.used}/${sScm.totalGen}p</div>
+      <div class="dual-box"><strong>潛行 NAV</strong>EM ~${fmtNum(sNav.estEm)} · ${sNav.used}/${sNav.totalGen}p</div>
+      <div class="dual-box"><strong>自衛戰鬥 SCM</strong>${cScm.used}/${cScm.totalGen}p · ${cScm.coreDeficit === 0 ? "無缺電" : "缺電 -" + cScm.coreDeficit}</div>
+    `;
+  } else {
+    dualStrip.classList.add("hidden");
+  }
+
+  const prioNames = (rule.powerPriority || []).map((k) => PRIORITY_LABELS[k].split(" ")[0]).join(" → ");
+  $("pwr-priority-sub").textContent = `優先序：維生(${rule.lifeSupportPips ?? 1}) → ${prioNames}`;
+
+  const rows = [
+    { key: "weapons", label: "武器\nWPN", color: "on-wpn", disabledIn: ["nav", "sneak_nav"] },
+    { key: "engines", label: "引擎\nENG", color: "on-eng", disabledIn: [] },
+    { key: "shields", label: "護盾\nSHD", color: "on-shd", disabledIn: ["nav", "sneak_nav"] },
+    { key: "quantum", label: "躍遷\nQT",  color: "on-qt",  disabledIn: ["scm", "sneak_scm"] },
+    { key: "radar",   label: "雷達\nRAD", color: "on-rad", disabledIn: [] },
+    { key: "life",    label: "維生\nLIF", color: "on-life", disabledIn: [] },
+    { key: "cooling", label: "冷卻\nCOL", color: "on-cool", disabledIn: [] }
+  ];
+
+  const list = $("pwr-pip-list");
+  list.innerHTML = "";
+  for (const row of rows) {
+    const maxP = sim.max[row.key] || 0;
+    const curP = sim.pips[row.key] || 0;
+    const isModeDisabled = row.disabledIn.includes(state.powerMode);
+    const col = document.createElement("div");
+    col.className = `pip-col ${isModeDisabled ? "is-offline" : ""}`;
+    let segs = "";
+    for (let i = 1; i <= maxP; i++) {
+      segs += `<span class="pip-seg ${i <= curP ? row.color : ""}" data-key="${row.key}" data-val="${i}" title="${row.label.replace("\n", " ")} ${i}/${maxP}"></span>`;
+    }
+    col.innerHTML = `
+      <div class="pip-count">${curP}/${maxP}</div>
+      <div class="pip-bar">${segs}</div>
+      <button class="pip-pwr-btn ${curP > 0 ? "is-on" : ""}" data-toggle="${row.key}" title="切換電源開關">⏻</button>
+      <div class="pip-label">${row.label.replace("\n", "<br/>")}</div>
+    `;
+    col.querySelectorAll(".pip-seg").forEach((seg) => {
+      seg.onclick = () => {
+        const k = seg.dataset.key;
+        const v = Number(seg.dataset.val);
+        const next = { ...sim.pips };
+        next[k] = next[k] === v ? v - 1 : v;
+        state.manualPips = next;
+        renderPowerAndKpis();
+      };
+    });
+    const pwrBtn = col.querySelector(".pip-pwr-btn");
+    if (pwrBtn) {
+      pwrBtn.onclick = () => {
+        const next = { ...sim.pips };
+        if (curP > 0) {
+          next[row.key] = 0;
+        } else {
+          next[row.key] = row.key === "radar" ? sim.minRadar : maxP;
+        }
+        state.manualPips = next;
+        renderPowerAndKpis();
+      };
+    }
+    list.appendChild(col);
+  }
+
+  $("pwr-total-val").textContent = `${sim.used} / ${sim.totalGen}`;
+  $("pwr-total-val").style.color = sim.spare < 0 ? "var(--red)" : "var(--green)";
+  $("pwr-cool-val").textContent = `${sim.coolingPct}%`;
+  $("pwr-cool-val").style.color = sim.coolingPct < 90 ? "var(--amber)" : "var(--green)";
+  $("pwr-em-val").textContent = `${fmtNum(sim.estEm)} / ${fmtNum(sim.aimAssist)}m`;
+
+  const msgs = [];
+  if (sim.spare < 0) msgs.push(`⚠️ 超出總發電量 ${Math.abs(sim.spare)} 格，請調降格數或升級發電廠。`);
+  else if (sim.coreDeficit > 0) msgs.push(`⚠️ 核心系統（護盾/武器/冷卻）尚缺 ${sim.coreDeficit} 格電。`);
+  else msgs.push(`✅ 電力充足（剩餘 ${sim.spare} 格，散熱 ${sim.coolGenTotal} cool/s）。`);
+  $("pwr-verdict-box").textContent = msgs.join(" ");
+}
+
+function renderAll() {
+  renderBuildSwitch();
+  renderSlots();
+  renderPowerAndKpis();
+}
+
+// Erkul Bookmarklet Export (100% pure static)
+function buildErkulExportPayload() {
+  if (!state.ship) return null;
+  const changes = [];
+  const idxByCat = {};
+  for (const s of state.slots) {
+    const catIdx = idxByCat[s.category] || 0;
+    idxByCat[s.category] = catIdx + 1;
+    const itemChanged = s.removed || (s.item?.className !== s.stockItem?.className);
+    const missileChanged = s.category === "MissileLauncher" && s.missileItem?.className !== s.stockMissile?.className;
+    if (itemChanged) {
+      changes.push({
+        cat: s.category,
+        idx: catIdx,
+        label: s.label,
+        stock: s.stockItem?.name || "",
+        target: s.removed ? "" : (s.item?.name || ""),
+        removed: !!s.removed
+      });
+    }
+    if (missileChanged && s.missileItem?.name) {
+      changes.push({
+        cat: "Missile",
+        idx: catIdx,
+        label: `${s.label} 飛彈`,
+        stock: s.stockMissile?.name || "",
+        target: s.missileItem.name,
+        removed: false
+      });
+    }
+  }
+  return {
+    v: 1,
+    ship: state.ship.name,
+    mode: state.powerMode,
+    changes
+  };
+}
+
+function buildErkulBookmarkletHref() {
+  const fn = async () => {
+    const PFX = "WOLFSCTOOL_ERKUL:";
+    if (!location.hostname.includes("erkul.games")) {
+      alert("請先前往 https://erkul.games/calculator 再點擊此書籤小工具！");
+      return;
+    }
+    let raw = "";
+    try { raw = await navigator.clipboard.readText(); } catch {}
+    if (!raw || !raw.startsWith(PFX)) {
+      raw = prompt("請按 Ctrl+V 貼上從 WolfSCTool 複製的匯入資料（以 WOLFSCTOOL_ERKUL: 開頭）：") || "";
+    }
+    if (!raw.startsWith(PFX)) {
+      alert("剪貼簿中沒有找到 WolfSCTool 匯入資料，請先在 WolfSCTool 點擊「複製配裝並開啟 Erkul」。");
+      return;
+    }
+    let data;
+    try { data = JSON.parse(raw.slice(PFX.length)); } catch { alert("匯入資料格式錯誤"); return; }
+
+    const old = document.getElementById("wolf-erkul-hud");
+    if (old) old.remove();
+    const hud = document.createElement("div");
+    hud.id = "wolf-erkul-hud";
+    hud.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:999999;width:340px;max-height:72vh;overflow:auto;background:#181b22;color:#f1f5f9;border:1px solid #6366f1;border-radius:10px;padding:12px;font:12px/1.45 -apple-system,Segoe UI,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.6);";
+    hud.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>⚡ WolfSCTool → Erkul</strong><button id="wolf-hud-x" style="background:#282c37;color:#fff;border:0;border-radius:5px;padding:2px 8px;cursor:pointer;">✕</button></div><div id="wolf-hud-log" style="display:flex;flex-direction:column;gap:4px;"></div>`;
+    document.body.appendChild(hud);
+    hud.querySelector("#wolf-hud-x").onclick = () => hud.remove();
+    const logBox = hud.querySelector("#wolf-hud-log");
+    const addLog = (msg, copyTxt = "") => {
+      const d = document.createElement("div");
+      d.style.cssText = "padding:4px 6px;border-radius:5px;background:#1f232d;";
+      d.textContent = msg;
+      if (copyTxt) {
+        d.style.cursor = "pointer";
+        d.title = "點擊複製組件名稱";
+        d.onclick = () => { navigator.clipboard.writeText(copyTxt); d.textContent = "📋 已複製：" + copyTxt; };
+      }
+      logBox.appendChild(d);
+      hud.scrollTop = hud.scrollHeight;
+      return d;
+    };
+
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const setVal = (inp, val) => {
+      const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+      desc.set.call(inp, val);
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+      inp.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const closeDialog = async () => {
+      const cancel = document.querySelector(".erkul-swap-dialog button.swap-cancel");
+      if (cancel) cancel.click();
+      else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await wait(250);
+    };
+
+    /* 1. Select Ship */
+    addLog(`🚀 選取艦船：${data.ship}...`);
+    const shipInput = document.querySelector("erkul-ship-selection input.p-autocomplete-input[role='combobox']");
+    if (shipInput) {
+      if (norm(shipInput.placeholder) !== norm(data.ship)) {
+        shipInput.focus();
+        shipInput.click();
+        await wait(200);
+        setVal(shipInput, data.ship);
+        await wait(450);
+        const opts = [...document.querySelectorAll("div.erkul-ship-autocomplete-panel li.p-autocomplete-option[role='option']")];
+        const tn = norm(data.ship);
+        const exact = opts.find((o) => norm(o.getAttribute("aria-label") || o.textContent) === tn)
+          || opts.find((o) => norm(o.getAttribute("aria-label") || o.textContent).includes(tn));
+        if (exact) {
+          exact.click();
+          await wait(750);
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+          shipInput.blur();
+          await wait(250);
+          addLog(`✅ 已切換艦船：${data.ship}`);
+        } else {
+          shipInput.blur();
+          addLog(`⚠️ 找不到艦船「${data.ship}」，請手動選取（點擊複製）`, data.ship);
+        }
+      } else {
+        addLog(`✅ 目前已是艦船：${data.ship}`);
+      }
+    } else {
+      addLog(`⚠️ 找不到艦船選單，請確認目前在 erkul.games/calculator`, data.ship);
+    }
+
+    /* 2. Apply each changed component using verified Erkul panel & card selectors */
+    const selectorMap = {
+      WeaponGun: "erkul-weapon-panel .node-card--gun .va-g.is-modifiable.va-g--btn[role='button']",
+      MissileLauncher: "erkul-missile-panel .mc-cc.is-modifiable.mc-cc--btn[role='button']",
+      Missile: "erkul-missile-panel .mc-g.is-modifiable.mc-g--btn[role='button']",
+      Shield: "erkul-shields-panel div.sh-card.sh-card--swappable[role='button']",
+      QuantumDrive: "erkul-quantum-drive-panel div.qd-card.qd-card--swappable[role='button']",
+      Cooler: "erkul-coolers-panel div.cl-card.cl-card--swappable[role='button']",
+      PowerPlant: "erkul-power-plants-panel div.pp-card.pp-card--swappable[role='button']",
+      Radar: "erkul-radar-panel div.rd-card.rd-card--swappable[role='button']"
+    };
+
+    for (const ch of data.changes || []) {
+      const sel = selectorMap[ch.cat];
+      const cards = sel ? [...document.querySelectorAll(sel)] : [];
+      let card = null;
+      if (ch.stock) {
+        const sn = norm(ch.stock);
+        card = cards.find((c) => norm(c.textContent).includes(sn));
+      }
+      if (!card && cards[ch.idx]) card = cards[ch.idx];
+      if (!card && cards[0]) card = cards[0];
+      if (!card) {
+        addLog(`⚠️ 找不到槽位 ${ch.label} → ${ch.removed ? "移除" : ch.target}`, ch.target || ch.stock);
+        continue;
+      }
+
+      card.scrollIntoView({ block: "center" });
+      await wait(120);
+      card.click();
+      await wait(400);
+
+      const dlg = document.querySelector("div.erkul-swap-dialog[role='dialog']");
+      if (!dlg) {
+        addLog(`⚠️ 無法開啟換件視窗：${ch.label}`, ch.target || ch.stock);
+        continue;
+      }
+
+      if (ch.removed) {
+        const rmBtn = dlg.querySelector("button.swap-remove");
+        if (rmBtn) {
+          rmBtn.click();
+          await wait(350);
+          addLog(`✅ 已移除：${ch.label}`);
+        } else {
+          await closeDialog();
+          addLog(`⚠️ 請手動移除：${ch.label}`);
+        }
+        continue;
+      }
+
+      const bulkChk = dlg.querySelector("label.swap-bulk input[type='checkbox']");
+      if (bulkChk && bulkChk.checked) {
+        bulkChk.click();
+        await wait(120);
+      }
+
+      const searchInp = dlg.querySelector(".swap-search input");
+      if (searchInp) {
+        setVal(searchInp, ch.target);
+        await wait(350);
+      }
+
+      const tn = norm(ch.target);
+      const rows = [...dlg.querySelectorAll("tr.swap-body-row")];
+      const match = rows.find((r) => {
+        const nm = r.querySelector("span.swap-row-name");
+        const txt = norm(nm?.getAttribute("title") || nm?.textContent || r.textContent);
+        return txt === tn;
+      }) || rows.find((r) => {
+        const nm = r.querySelector("span.swap-row-name");
+        const txt = norm(nm?.getAttribute("title") || nm?.textContent || r.textContent);
+        return txt.includes(tn);
+      });
+
+      if (match) {
+        match.click();
+        await wait(380);
+        addLog(`✅ ${ch.label} → ${ch.target}`);
+      } else {
+        await closeDialog();
+        addLog(`⚠️ 請手動套用：${ch.target}（點擊複製）`, ch.target);
+      }
+    }
+    addLog("🎉 處理完成！請檢查電力格數後點擊 Erkul 的 Share 產生短網址。");
+  };
+  const compact = fn.toString().replace(/\s*\n\s*/g, " ");
+  return `javascript:(${compact})();`;
+}
+
+function openErkulModal() {
+  const payload = buildErkulExportPayload();
+  const href = buildErkulBookmarkletHref();
+  $("erkul-bookmarklet-link").setAttribute("href", href);
+  if (payload) {
+    const cnt = payload.changes.length;
+    $("erkul-diff-preview").textContent = cnt
+      ? `目前準備匯出【${payload.ship}】，共 ${cnt} 項非原廠變更組件。`
+      : `目前【${payload.ship}】為純原廠配置（0 項變更），點擊仍可自動選船。`;
+  }
+  $("erkul-modal-backdrop").classList.remove("hidden");
+}
+
+// Saved Loadouts (My Loadout) — self-contained localStorage persistence
+function updateSavedBadge() {
+  const el = $("saved-count-badge");
+  if (el) el.textContent = String(state.savedLoadouts.length);
+}
+
+function snapshotCurrentLoadout(name, note = "") {
+  if (!state.ship) return null;
+  const rule = getActiveRule();
+  const stats = computeHeadlineStats(state.ship, state.slots);
+  const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
+  const slotsData = state.slots.map((s) => ({
+    port: s.port || "",
+    category: s.category,
+    removed: !!s.removed,
+    itemClass: s.item?.className || "",
+    missileClass: s.missileItem?.className || ""
+  }));
+  return {
+    id: `lo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    name: name.trim() || `${state.ship.name} · ${rule.name}`,
+    note: note.trim(),
+    savedAt: new Date().toISOString(),
+    shipClass: state.ship.className,
+    shipName: state.ship.name,
+    ruleId: rule.id,
+    ruleName: rule.name,
+    powerMode: state.powerMode,
+    buildMode: state.buildMode,
+    manualPips: state.manualPips ? { ...state.manualPips } : null,
+    slotsData,
+    summary: {
+      burstDps: Math.round(stats.burstDps || 0),
+      sustainedDps: Math.round(stats.sustainedDps || 0),
+      shieldHp: Math.round(stats.shieldHp || 0),
+      estEm: Math.round(sim.estEm || 0)
+    }
+  };
+}
+
+function applySavedLoadout(rec) {
+  if (!rec) return;
+  const ship = state.ships.find((s) => s.className === rec.shipClass);
+  if (!ship) {
+    showToast(`找不到艦船資料：${rec.shipName}`);
+    return;
+  }
+  if (rec.ruleId && state.rules.some((r) => r.id === rec.ruleId)) {
+    state.activeRuleId = rec.ruleId;
+  }
+  selectShip(ship, false);
+  state.slots = extractShipSlots(ship, state.itemMaps);
+
+  const byPort = new Map();
+  (rec.slotsData || []).forEach((sd, idx) => {
+    if (sd.port) byPort.set(sd.port, sd);
+    byPort.set(`__idx_${idx}`, sd);
+  });
+
+  state.slots.forEach((s, idx) => {
+    const sd = (s.port && byPort.get(s.port)) || byPort.get(`__idx_${idx}`);
+    if (!sd) return;
+    s.removed = !!sd.removed;
+    if (sd.itemClass && state.itemMaps.byClass.has(sd.itemClass)) {
+      s.item = state.itemMaps.byClass.get(sd.itemClass);
+      if (s.category === "MissileLauncher") {
+        const m = String(s.item.name || "").match(/MSD-(\d)(\d)(\d)/i);
+        if (m) { s.missileCount = Number(m[2]); s.missileSize = Number(m[3]); }
+      }
+    }
+    if (sd.missileClass && state.itemMaps.byClass.has(sd.missileClass)) {
+      s.missileItem = state.itemMaps.byClass.get(sd.missileClass);
+    }
+  });
+
+  state.powerMode = rec.powerMode || "scm";
+  state.buildMode = rec.buildMode || "custom";
+  state.manualPips = rec.manualPips ? { ...rec.manualPips } : null;
+  renderPresets();
+  renderAll();
+  syncUrlHash();
+  $("saved-modal-backdrop").classList.add("hidden");
+  showToast(`已載入配裝「${rec.name}」`);
+}
+
+function openSavedModal(focusSaveInput = false) {
+  if (state.ship) {
+    const rule = getActiveRule();
+    $("saved-name-input").value = `${state.ship.name} · ${rule.name}`;
+    $("saved-note-input").value = "";
+  }
+  $("saved-search").value = "";
+  renderSavedModal();
+  $("saved-modal-backdrop").classList.remove("hidden");
+  if (focusSaveInput) {
+    setTimeout(() => {
+      $("saved-name-input").focus();
+      $("saved-name-input").select();
+    }, 30);
+  }
+}
+
+function renderSavedModal() {
+  updateSavedBadge();
+  const q = ($("saved-search")?.value || "").trim().toLowerCase();
+  const list = state.savedLoadouts.filter((rec) => {
+    if (!q) return true;
+    return (
+      (rec.name || "").toLowerCase().includes(q) ||
+      (rec.shipName || "").toLowerCase().includes(q) ||
+      (rec.note || "").toLowerCase().includes(q) ||
+      (rec.ruleName || "").toLowerCase().includes(q)
+    );
+  });
+
+  const tbody = $("saved-tbody");
+  tbody.innerHTML = "";
+  if (!list.length) {
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;" class="meta-sub">${state.savedLoadouts.length ? "找不到符合條件的已儲存配裝。" : "尚未儲存任何配裝，請在上方輸入名稱並點擊「💾 儲存目前配裝」。"}</td></tr>`;
+    return;
+  }
+
+  for (const rec of list) {
+    const tr = document.createElement("tr");
+    const sum = rec.summary || {};
+    const modeLabel = { scm: "SCM", nav: "NAV", sneak_scm: "潛行 SCM", sneak_nav: "潛行 NAV" }[rec.powerMode] || "SCM";
+    tr.innerHTML = `
+      <td>
+        <strong>${escapeAttr(rec.name)}</strong>
+        ${rec.note ? `<div class="meta-sub">${escapeAttr(rec.note)}</div>` : ""}
+      </td>
+      <td><span class="pill pill-muted">${escapeAttr(rec.shipName)}</span></td>
+      <td class="meta-sub">${escapeAttr(rec.ruleName || "--")} · ${modeLabel}</td>
+      <td class="mono meta-sub" style="color:var(--text);">DPS ${fmtNum(sum.sustainedDps || 0)} · SHD ${fmtNum(sum.shieldHp || 0)} · EM ${fmtNum(sum.estEm || 0)}</td>
+      <td class="mono meta-sub">${formatIsoToLocal(rec.savedAt)}</td>
+      <td style="text-align:right;white-space:nowrap;">
+        <button type="button" class="btn btn-primary btn-sm" data-saved-act="load">載入</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="overwrite" title="用目前畫面上的艦船配裝覆寫此存檔">覆寫</button>
+        <button type="button" class="btn-cart-remove" data-saved-act="delete" title="刪除此配裝" aria-label="刪除此配裝" style="vertical-align:middle;margin-left:2px;">✕</button>
+      </td>
+    `;
+    tr.querySelector('[data-saved-act="load"]').onclick = () => applySavedLoadout(rec);
+    tr.querySelector('[data-saved-act="overwrite"]').onclick = () => {
+      if (!state.ship) return;
+      const updated = snapshotCurrentLoadout(rec.name, rec.note);
+      if (!updated) return;
+      updated.id = rec.id;
+      const idx = state.savedLoadouts.findIndex((x) => x.id === rec.id);
+      if (idx >= 0) state.savedLoadouts[idx] = updated;
+      saveSavedLoadouts(state.savedLoadouts);
+      renderSavedModal();
+      showToast(`已覆寫更新「${rec.name}」`);
+    };
+    tr.querySelector('[data-saved-act="delete"]').onclick = () => {
+      state.savedLoadouts = state.savedLoadouts.filter((x) => x.id !== rec.id);
+      saveSavedLoadouts(state.savedLoadouts);
+      renderSavedModal();
+      showToast(`已刪除配裝「${rec.name}」`);
+    };
+    tbody.appendChild(tr);
+  }
+}
+
+// Shopping Cart
+function cartItemId(shipClass, itemName) {
+  return `${shipClass || "unknown"}::${itemName || ""}`;
+}
+
+function isInCart(shipClass, itemName) {
+  const id = cartItemId(shipClass, itemName);
+  return state.cart.some((c) => c.id === id);
+}
+
+function updateCartBadge() {
+  const el = $("cart-count-badge");
+  if (!el) return;
+  const remaining = state.cart.filter((c) => !c.installed).length;
+  el.textContent = String(remaining);
+  el.title = `購物車共 ${state.cart.length} 項（尚餘 ${remaining} 項未安裝）`;
+}
+
+function upsertCartItem(entry, silent = false) {
+  const existing = state.cart.find((c) => c.id === entry.id);
+  if (existing) {
+    existing.qty = entry.qty;
+    existing.shop = entry.shop;
+    existing.hub = entry.hub;
+    existing.location = entry.location;
+    existing.unitPrice = entry.unitPrice;
+    existing.isLoot = entry.isLoot;
+    existing.sourceLabel = entry.sourceLabel;
+    if (!silent) showToast(`已更新購物車：${entry.name}`);
+  } else {
+    state.cart.push(entry);
+    if (!silent) showToast(`已加入購物車：${entry.qty}× ${entry.name}`);
+  }
+  saveCart(state.cart);
+  updateCartBadge();
+}
+
+function addShopLineToCart(l, silent = false) {
+  if (!state.ship || !l) return;
+  const fullItem = state.itemMaps?.byName?.get(String(l.name || "").toLowerCase()) || null;
+  upsertCartItem({
+    id: cartItemId(state.ship.className, l.name),
+    shipClass: state.ship.className,
+    shipName: state.ship.name,
+    name: l.name,
+    qty: l.qty || 1,
+    isLoot: false,
+    shop: l.shop,
+    hub: l.hub || l.shop,
+    location: l.location || "",
+    unitPrice: l.unitPrice || 0,
+    sourceLabel: "",
+    uuid: fullItem?.uuid || "",
+    craftable: !!fullItem?.craftable,
+    fyBpSlug: fullItem?.fyBpSlug || "",
+    bought: false,
+    installed: false
+  }, silent);
+}
+
+function addLootEntryToCart(x, silent = false) {
+  if (!state.ship || !x?.item) return;
+  const it = x.item;
+  const badges = getItemSourceBadges(it).map((b) => b.short).join(" / ");
+  upsertCartItem({
+    id: cartItemId(state.ship.className, it.name),
+    shipClass: state.ship.className,
+    shipName: state.ship.name,
+    name: it.name,
+    qty: x.qty || 1,
+    isLoot: true,
+    shop: "",
+    hub: "非商店／掉落取得",
+    location: "",
+    unitPrice: 0,
+    sourceLabel: badges || "掉落限定",
+    uuid: it.uuid || "",
+    craftable: !!it.craftable,
+    fyBpSlug: it.fyBpSlug || "",
+    bought: false,
+    installed: false
+  }, silent);
+}
+
+function addAllRouteToCart() {
+  const route = state.lastRoute;
+  if (!state.ship || (!route.lines.length && !route.lootItems.length)) {
+    showToast("目前採購清單為空");
+    return;
+  }
+  for (const l of route.lines) addShopLineToCart(l, true);
+  for (const x of route.lootItems) addLootEntryToCart(x, true);
+  const totalAdded = route.lines.length + route.lootItems.length;
+  renderPowerAndKpis();
+  showToast(`已將 ${state.ship.name} 的 ${totalAdded} 項組件全部加入購物車！`);
+}
+
+function renderCartModal() {
+  updateCartBadge();
+  document.querySelectorAll("#cart-group-switch .build-switch-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.group === state.cartGroupBy);
+  });
+
+  const totalItems = state.cart.length;
+  const boughtCount = state.cart.filter((c) => c.bought).length;
+  const installedCount = state.cart.filter((c) => c.installed).length;
+  const totalBudget = state.cart.reduce((a, c) => a + (c.isLoot ? 0 : (c.unitPrice || 0) * (c.qty || 1)), 0);
+  const remainBudget = state.cart.reduce((a, c) => a + (c.isLoot || c.bought ? 0 : (c.unitPrice || 0) * (c.qty || 1)), 0);
+
+  $("cart-summary-bar").innerHTML = `
+    <div>
+      共 <strong>${totalItems}</strong> 項 · 已購買 <strong>${boughtCount}</strong> · 已安裝 <strong>${installedCount}</strong>
+    </div>
+    <div>
+      尚需花費：<strong style="color:var(--amber);">${fmtNum(remainBudget)} aUEC</strong>
+      <span class="meta-sub" style="margin-left:8px;">（總預算 ${fmtNum(totalBudget)} aUEC）</span>
+    </div>
+  `;
+
+  const tbody = $("cart-tbody");
+  tbody.innerHTML = "";
+  if (!state.cart.length) {
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:28px;" class="meta-sub">購物車目前是空的，請從「採購清單與預算」點擊「+ 加入」或「+ 全部加入購物車」。</td></tr>`;
+    return;
+  }
+
+  const sorted = [...state.cart].sort((a, b) => {
+    const ga = state.cartGroupBy === "ship" ? (a.shipName || "") : (a.hub || "zzz");
+    const gb = state.cartGroupBy === "ship" ? (b.shipName || "") : (b.hub || "zzz");
+    return ga.localeCompare(gb) || Number(a.installed) - Number(b.installed) || (a.name || "").localeCompare(b.name || "");
+  });
+
+  let lastGroup = null;
+  for (const item of sorted) {
+    const groupTitle = state.cartGroupBy === "ship"
+      ? `艦船：${item.shipName}`
+      : (item.isLoot ? "非商店／掉落取得" : `採購地點：${item.hub}`);
+    if (groupTitle !== lastGroup) {
+      lastGroup = groupTitle;
+      const gTr = document.createElement("tr");
+      gTr.className = "slot-group-row";
+      gTr.innerHTML = `<td colspan="8">${escapeAttr(groupTitle)}</td>`;
+      tbody.appendChild(gTr);
+    }
+
+    const subtotal = item.isLoot ? 0 : (item.unitPrice || 0) * (item.qty || 1);
+    const isDone = item.bought && item.installed;
+    const tr = document.createElement("tr");
+    tr.className = isDone ? "cart-row-done" : "";
+    const locHtml = item.isLoot
+      ? `<span class="src-badge src-qv">${escapeAttr(item.sourceLabel || "掉落限定")}</span>`
+      : `${escapeAttr(item.shop)} <span class="meta-sub">(${escapeAttr(item.location)})</span>`;
+
+    tr.innerHTML = `
+      <td><span class="pill pill-muted">${escapeAttr(item.shipName)}</span></td>
+      <td>
+        <div class="cart-qty-ctrl">
+          <button type="button" class="cart-qty-btn" data-qty="-1">−</button>
+          <span class="mono" style="min-width:18px;text-align:center;">${item.qty}</span>
+          <button type="button" class="cart-qty-btn" data-qty="1">+</button>
+        </div>
+      </td>
+      <td>${craftWrenchHtml(item)}<strong>${escapeAttr(item.name)}</strong>${cstoneMiniHtml(item)}</td>
+      <td>${locHtml}</td>
+      <td class="mono" style="text-align:right;">${item.isLoot ? "--" : fmtNum(subtotal)}</td>
+      <td class="cart-check-cell"><input type="checkbox" data-chk="bought" ${item.bought ? "checked" : ""} aria-label="已購買" /></td>
+      <td class="cart-check-cell"><input type="checkbox" data-chk="installed" ${item.installed ? "checked" : ""} aria-label="已安裝" /></td>
+      <td style="text-align:center;"><button type="button" class="btn-cart-remove" title="從購物車移除" aria-label="從購物車移除">✕</button></td>
+    `;
+
+    tr.querySelectorAll(".cart-qty-btn").forEach((b) => {
+      b.onclick = () => {
+        const nextQty = Math.max(1, (item.qty || 1) + Number(b.dataset.qty));
+        item.qty = nextQty;
+        saveCart(state.cart);
+        renderCartModal();
+      };
+    });
+    tr.querySelector('input[data-chk="bought"]').onchange = (e) => {
+      item.bought = e.target.checked;
+      if (!item.bought) item.installed = false;
+      saveCart(state.cart);
+      renderCartModal();
+    };
+    tr.querySelector('input[data-chk="installed"]').onchange = (e) => {
+      item.installed = e.target.checked;
+      if (item.installed) item.bought = true;
+      saveCart(state.cart);
+      renderCartModal();
+    };
+    tr.querySelector(".btn-cart-remove").onclick = () => {
+      state.cart = state.cart.filter((c) => c.id !== item.id);
+      saveCart(state.cart);
+      renderCartModal();
+      renderPowerAndKpis();
+    };
+
+    tbody.appendChild(tr);
+  }
+}
+
+function buildCartPendingText() {
+  const pending = state.cart.filter((c) => !c.installed);
+  if (!pending.length) return "購物車內沒有待處理項目。";
+  const lines = ["## WolfSCTool 待採購／待安裝清單"];
+  const byHub = new Map();
+  for (const c of pending) {
+    const k = c.isLoot ? "非商店／掉落取得" : (c.hub || "其他");
+    if (!byHub.has(k)) byHub.set(k, []);
+    byHub.get(k).push(c);
+  }
+  for (const [hub, list] of byHub.entries()) {
+    lines.push(`\n### ${hub}`);
+    for (const c of list) {
+      const mark = c.bought ? "[已買/待裝]" : "[待買]";
+      const priceStr = c.isLoot ? `(${c.sourceLabel})` : `— ${c.shop}：${fmtNum((c.unitPrice || 0) * (c.qty || 1))} aUEC`;
+      lines.push(`- ${mark} [${c.shipName}] ${c.qty}× \`${c.name}\` ${priceStr}`);
+    }
+  }
+  return lines.join("\n");
+}
+
+// Swap Modal
+function getRackSpecLocal(it) {
+  const m = String(it?.name || "").match(/MSD-(\d)(\d)(\d)/i);
+  if (m) return { count: Number(m[2]), mSize: Number(m[3]) };
+  return { count: Number(it?.rack?.Count || 0), mSize: Number(it?.rack?.Size || 0) };
+}
+
+function getSwapStatColumns(cat) {
+  if (cat === "WeaponGun") {
+    return {
+      defaultSort: { key: "sust", dir: "desc" },
+      cols: [
+        { key: "sust", label: "持續 DPS", align: "right", defaultDir: "desc", val: (it) => it.weapon?.sustainedDps || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.sustainedDps || 0)) },
+        { key: "burst", label: "爆發 DPS", align: "right", defaultDir: "desc", val: (it) => it.weapon?.burstDps || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.burstDps || 0)) },
+        { key: "speed", label: "彈速 (m/s)", align: "right", defaultDir: "desc", val: (it) => it.weapon?.speed || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.speed || 0)) },
+        { key: "range", label: "射程 (m)", align: "right", defaultDir: "desc", val: (it) => it.weapon?.range || 0, fmt: (it) => fmtNum(Math.round(it.weapon?.range || 0)) }
+      ]
+    };
+  }
+  if (cat === "Shield") {
+    return {
+      defaultSort: { key: "hp", dir: "desc" },
+      cols: [
+        { key: "hp", label: "護盾 HP", align: "right", defaultDir: "desc", val: (it) => it.shield?.hp || 0, fmt: (it) => fmtNum(Math.round(it.shield?.hp || 0)) },
+        { key: "regen", label: "回充 (/s)", align: "right", defaultDir: "desc", val: (it) => it.shield?.regen || 0, fmt: (it) => fmtNum(Math.round(it.shield?.regen || 0)) },
+        { key: "pwrMax", label: "電力 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "emMax", label: "EM", align: "right", defaultDir: "asc", val: (it) => it.emMax || 0, fmt: (it) => fmtNum(Math.round(it.emMax || 0)) }
+      ]
+    };
+  }
+  if (cat === "PowerPlant") {
+    return {
+      defaultSort: { key: "pwrGen", dir: "desc" },
+      cols: [
+        { key: "pwrGen", label: "發電量 (p)", align: "right", defaultDir: "desc", val: (it) => it.pwrGen || 0, fmt: (it) => `${it.pwrGen || 0}p` },
+        { key: "emMax", label: "EM (Max)", align: "right", defaultDir: "asc", val: (it) => it.emMax || 0, fmt: (it) => fmtNum(Math.round(it.emMax || 0)) }
+      ]
+    };
+  }
+  if (cat === "Cooler") {
+    return {
+      defaultSort: { key: "pwrMax", dir: "asc" },
+      cols: [
+        { key: "coolGen", label: "冷卻 (/s)", align: "right", defaultDir: "desc", val: (it) => it.coolGen || 0, fmt: (it) => fmtNum(it.coolGen || 0) },
+        { key: "pwrMax", label: "電力 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "emMin", label: "EM (Min)", align: "right", defaultDir: "asc", val: (it) => it.emMin || 0, fmt: (it) => fmtNum(Math.round(it.emMin || 0)) }
+      ]
+    };
+  }
+  if (cat === "QuantumDrive") {
+    return {
+      defaultSort: { key: "qtSpeed", dir: "desc" },
+      cols: [
+        { key: "qtSpeed", label: "速度 (Mm/s)", align: "right", defaultDir: "desc", val: (it) => it.quantum?.speed || 0, fmt: (it) => it.quantum?.speed ? (it.quantum.speed / 1e6).toFixed(1) : "--" },
+        { key: "spool", label: "Spool (s)", align: "right", defaultDir: "asc", val: (it) => it.quantum?.spool || 999, fmt: (it) => it.quantum?.spool ? `${Number(it.quantum.spool).toFixed(1)}s` : "--" },
+        { key: "pwrMax", label: "電力 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "emMax", label: "EM (Max)", align: "right", defaultDir: "asc", val: (it) => it.emMax || 0, fmt: (it) => fmtNum(Math.round(it.emMax || 0)) }
+      ]
+    };
+  }
+  if (cat === "Radar") {
+    return {
+      defaultSort: { key: "pwrMin", dir: "asc" },
+      cols: [
+        { key: "pwrMin", label: "最低電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMin || 0, fmt: (it) => `${it.pwrMin || 0}p` },
+        { key: "pwrMax", label: "最大電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "aimMax", label: "Aim-Assist (m)", align: "right", defaultDir: "desc", val: (it) => it.radar?.AimAssist?.DistanceMaxAssignment || 0, fmt: (it) => fmtNum(Math.round(it.radar?.AimAssist?.DistanceMaxAssignment || 0)) },
+        { key: "emMin", label: "EM (Min)", align: "right", defaultDir: "asc", val: (it) => it.emMin || 0, fmt: (it) => fmtNum(Math.round(it.emMin || 0)) }
+      ]
+    };
+  }
+  if (cat === "Missile") {
+    return {
+      defaultSort: { key: "dmg", dir: "desc" },
+      cols: [
+        { key: "signal", label: "追蹤訊號", align: "left", defaultDir: "asc", isText: true, val: (it) => it.missile?.signal || "", fmt: (it) => it.missile?.signal || "--" },
+        { key: "dmg", label: "傷害", align: "right", defaultDir: "desc", val: (it) => it.missile?.damage || 0, fmt: (it) => fmtNum(Math.round(it.missile?.damage || 0)) },
+        { key: "lock", label: "鎖定 (s)", align: "right", defaultDir: "asc", val: (it) => it.missile?.lockTime || 999, fmt: (it) => it.missile?.lockTime ? `${Number(it.missile.lockTime).toFixed(1)}s` : "--" }
+      ]
+    };
+  }
+  if (cat === "MissileLauncher") {
+    return {
+      defaultSort: { key: "mSize", dir: "desc" },
+      cols: [
+        { key: "mCount", label: "飛彈數", align: "right", defaultDir: "desc", val: (it) => getRackSpecLocal(it).count, fmt: (it) => `${getRackSpecLocal(it).count} 枚` },
+        { key: "mSize", label: "飛彈尺寸", align: "right", defaultDir: "desc", val: (it) => getRackSpecLocal(it).mSize, fmt: (it) => `S${getRackSpecLocal(it).mSize}` }
+      ]
+    };
+  }
+  return { defaultSort: { key: "grade", dir: "asc" }, cols: [] };
+}
+
+function openSwapModal(slot, isMissile) {
+  state.swapSlotId = slot.id;
+  state.swapIsMissile = isMissile;
+  const cat = isMissile ? "Missile" : slot.category;
+  const sz = isMissile ? slot.missileSize : slot.size;
+  state.swapSort = { ...getSwapStatColumns(cat).defaultSort };
+  $("swap-modal-title").textContent = isMissile
+    ? `更換飛彈（S${sz} · ${slot.label}）`
+    : `更換 ${slot.label}（S${sz} ${cat}）`;
+  $("swap-search").value = "";
+  $("swap-source-filter").value = "rule";
+  const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
+  $("btn-swap-remove").classList.toggle("hidden", !(slot.category === "Cooler" && coolerCount >= 2));
+  renderSwapList();
+  $("swap-modal-backdrop").classList.remove("hidden");
+}
+
+function renderSwapList() {
+  const slot = state.slots.find((s) => s.id === state.swapSlotId);
+  if (!slot) return;
+  const cat = state.swapIsMissile ? "Missile" : slot.category;
+  const sz = state.swapIsMissile ? slot.missileSize : slot.size;
+  const srcFilter = $("swap-source-filter").value;
+  const allowedFilter = srcFilter === "rule" ? normalizeAllowedSources(getActiveRule()) : srcFilter;
+  const q = $("swap-search").value.trim().toLowerCase();
+
+  const { cols: statCols } = getSwapStatColumns(cat);
+  const allCols = [
+    { key: "name", label: "組件名稱", align: "left", defaultDir: "asc", isText: true, val: (it) => it.name || "" },
+    { key: "grade", label: "等級／類型", align: "left", defaultDir: "asc", val: (it) => (it.grade || 9) * 100 + (it.itemClass || "").charCodeAt(0) },
+    { key: "source", label: "來源", align: "left", defaultDir: "asc", isText: true, val: (it) => getItemSourceBadges(it).map((b) => b.short).join(",") },
+    ...statCols,
+    { key: "price", label: "最低價", align: "right", defaultDir: "asc", val: (it) => it.minPrice || Number.MAX_SAFE_INTEGER }
+  ];
+
+  // Render sortable table header
+  const thead = $("swap-thead");
+  const sk = state.swapSort.key;
+  const sd = state.swapSort.dir;
+  thead.innerHTML = `<tr>${allCols.map((c) => {
+    const isSorted = sk === c.key;
+    const arrow = isSorted ? (sd === "asc" ? "▲" : "▼") : "⇅";
+    const alignStyle = c.align === "right" ? "text-align:right;" : "";
+    return `<th class="th-sort ${isSorted ? "is-sorted" : ""}" data-sort="${c.key}" style="${alignStyle}">${c.label}<span class="th-sort-arrow">${arrow}</span></th>`;
+  }).join("")}</tr>`;
+  thead.querySelectorAll("th[data-sort]").forEach((th) => {
+    th.onclick = () => {
+      const k = th.dataset.sort;
+      const colDef = allCols.find((x) => x.key === k);
+      if (state.swapSort.key === k) {
+        state.swapSort.dir = state.swapSort.dir === "asc" ? "desc" : "asc";
+      } else {
+        state.swapSort = { key: k, dir: colDef?.defaultDir || "desc" };
+      }
+      renderSwapList();
+    };
+  });
+
+  let cands = getCandidatesForSlot(cat, sz, state.itemMaps, allowedFilter, slot, state.ship, state.swapIsMissile);
+  if (q) cands = cands.filter((c) => c.name.toLowerCase().includes(q) || (c.itemClass || "").toLowerCase().includes(q));
+
+  const sortCol = allCols.find((c) => c.key === sk) || allCols[0];
+  const mul = sd === "asc" ? 1 : -1;
+  cands.sort((a, b) => {
+    const va = sortCol.val(a);
+    const vb = sortCol.val(b);
+    let cmp = sortCol.isText
+      ? String(va).localeCompare(String(vb))
+      : (Number(va) || 0) - (Number(vb) || 0);
+    if (cmp !== 0) return cmp * mul;
+    return (a.name || "").localeCompare(b.name || "");
+  });
+
+  const currentEquippedClass = state.swapIsMissile ? slot.missileItem?.className : (!slot.removed ? slot.item?.className : null);
+  const tbody = $("swap-tbody");
+  tbody.innerHTML = "";
+  for (const it of cands) {
+    const isEquipped = !!(currentEquippedClass && it.className === currentEquippedClass);
+    const tr = document.createElement("tr");
+    tr.className = `slot-row ${isEquipped ? "is-equipped" : ""}`;
+    const statCells = statCols.map((c) => {
+      const alignStyle = c.align === "right" ? "text-align:right;" : "";
+      return `<td class="mono" style="${alignStyle}white-space:nowrap;">${c.fmt(it)}</td>`;
+    }).join("");
+
+    tr.innerHTML = `
+      <td>
+        <div>${craftWrenchHtml(it)}<strong>${it.name}</strong>${isEquipped ? `<span class="equipped-pill">目前裝備</span>` : ""}${cstoneMiniHtml(it)}</div>
+        ${!it.buyable ? stockShipsHintHtml(it, 4) : ""}
+      </td>
+      <td class="meta-sub" style="white-space:nowrap;">G${it.grade} ${it.itemClass || ""}</td>
+      <td>${renderExpandedBadgesHtml(it)}</td>
+      ${statCells}
+      <td class="mono" style="text-align:right;white-space:nowrap;">${it.minPrice ? fmtNum(it.minPrice) : "--"}</td>
+    `;
+    tr.onclick = (e) => {
+      if (e.target.closest("a")) return;
+      const applyAll = $("swap-apply-all").checked;
+      const targets = applyAll
+        ? state.slots.filter((s) => s.category === slot.category && (state.swapIsMissile ? s.missileSize === slot.missileSize : (s.size === slot.size && s.editable)))
+        : [slot];
+      for (const t of targets) {
+        t.removed = false;
+        if (state.swapIsMissile) {
+          t.missileItem = it;
+        } else {
+          t.item = it;
+          if (t.category === "MissileLauncher") {
+            const m = String(it.name || "").match(/MSD-(\d)(\d)(\d)/i);
+            if (m) { t.missileCount = Number(m[2]); t.missileSize = Number(m[3]); }
+          }
+        }
+      }
+      state.buildMode = "custom";
+      state.manualPips = null;
+      $("swap-modal-backdrop").classList.add("hidden");
+      renderAll();
+      syncUrlHash();
+    };
+    tbody.appendChild(tr);
+  }
+}
+
+// Rule Editor Modal
+function renderPriorityEditor() {
+  const list = $("rf-prio-list");
+  list.innerHTML = "";
+  state.editPrio.forEach((k, idx) => {
+    const div = document.createElement("div");
+    div.className = "prio-item";
+    div.innerHTML = `
+      <span>${idx + 1}. ${PRIORITY_LABELS[k] || k}</span>
+      <div class="prio-btns">
+        <button class="prio-btn" data-dir="-1" ${idx === 0 ? "disabled" : ""}>▲</button>
+        <button class="prio-btn" data-dir="1" ${idx === state.editPrio.length - 1 ? "disabled" : ""}>▼</button>
+      </div>
+    `;
+    div.querySelectorAll(".prio-btn").forEach((b) => {
+      b.onclick = () => {
+        const d = Number(b.dataset.dir);
+        const j = idx + d;
+        if (j < 0 || j >= state.editPrio.length) return;
+        [state.editPrio[idx], state.editPrio[j]] = [state.editPrio[j], state.editPrio[idx]];
+        renderPriorityEditor();
+      };
+    });
+    list.appendChild(div);
+  });
+}
+
+function renderSourcesChecklist(selectedList) {
+  const wrap = $("rf-sources-checklist");
+  const selected = new Set(normalizeAllowedSources(selectedList));
+  wrap.innerHTML = "";
+  for (const opt of SOURCE_OPTIONS) {
+    const lbl = document.createElement("label");
+    lbl.className = "rule-check";
+    lbl.innerHTML = `<input type="checkbox" value="${opt.id}" ${selected.has(opt.id) ? "checked" : ""} /> <span>${opt.label}</span>`;
+    wrap.appendChild(lbl);
+  }
+}
+
+function openRuleModal(createNew = false) {
+  let r = getActiveRule();
+  if (createNew) {
+    const copy = cloneRule(r);
+    copy.id = `custom_${Date.now()}`;
+    copy.name = `${r.name} (自訂)`;
+    copy.builtin = false;
+    state.rules.push(copy);
+    state.activeRuleId = copy.id;
+    saveRules(state.rules);
+    r = copy;
+    renderPresets();
+  }
+  $("rule-modal-title").textContent = `編輯配裝規則：${r.name}`;
+  $("rf-name").value = r.name;
+  renderSourcesChecklist(r.allowedSources);
+  $("rf-weapon").value = r.weaponStrategy;
+  $("rf-shield").value = r.shieldStrategy;
+  $("rf-qt").value = r.qtStrategy;
+  $("rf-radar").value = r.radarStrategy;
+  $("rf-route").value = r.routeStrategy;
+  $("rf-life").value = r.lifeSupportPips ?? 1;
+  $("rf-match-vel").checked = !!r.matchVelocity;
+  $("rf-max-rack").checked = !!r.largestMissileRack;
+  $("rf-em-msl").checked = !!r.emMissilesS1S3;
+  $("rf-keep-pp").checked = !!r.keepStockPP;
+  $("rf-keep-cool").checked = !!r.keepStockCooler;
+  $("rf-rm-cool").checked = !!r.removeRedundantCooler;
+  $("rf-radar-s5").checked = !!r.radarApplyBelowS5Only;
+  $("rf-stealth-dual").checked = !!r.stealthDualMode;
+  $("rf-stealth-nav").checked = !!r.stealthNavLowPower;
+  state.editPrio = [...(r.powerPriority || ["shields", "weapons", "cooling", "engines", "radar"])];
+  renderPriorityEditor();
+  $("btn-rule-del").disabled = !!r.builtin;
+  $("rule-modal-backdrop").classList.remove("hidden");
+}
+
+function saveRuleFromModal() {
+  const r = getActiveRule();
+  r.name = $("rf-name").value.trim() || r.name;
+  const checkedSources = [...document.querySelectorAll("#rf-sources-checklist input[type='checkbox']:checked")].map((el) => el.value);
+  r.allowedSources = checkedSources.length ? checkedSources : ["shop"];
+  delete r.sourceMode;
+  r.weaponStrategy = $("rf-weapon").value;
+  r.shieldStrategy = $("rf-shield").value;
+  r.qtStrategy = $("rf-qt").value;
+  r.radarStrategy = $("rf-radar").value;
+  r.routeStrategy = $("rf-route").value;
+  r.lifeSupportPips = Math.max(0, Math.min(2, Number($("rf-life").value) || 0));
+  r.matchVelocity = $("rf-match-vel").checked;
+  r.largestMissileRack = $("rf-max-rack").checked;
+  r.emMissilesS1S3 = $("rf-em-msl").checked;
+  r.keepStockPP = $("rf-keep-pp").checked;
+  r.keepStockCooler = $("rf-keep-cool").checked;
+  r.removeRedundantCooler = $("rf-rm-cool").checked;
+  r.radarApplyBelowS5Only = $("rf-radar-s5").checked;
+  r.stealthDualMode = $("rf-stealth-dual").checked;
+  r.stealthNavLowPower = $("rf-stealth-nav").checked;
+  r.powerPriority = [...state.editPrio];
+  saveRules(state.rules);
+  $("rule-modal-backdrop").classList.add("hidden");
+  applyAutoBuild();
+  showToast(`已儲存並套用規則「${r.name}」`);
+}
+
+// URL Hash sharing
+function syncUrlHash() {
+  if (!state.ship) return;
+  const changes = {};
+  state.slots.forEach((s, i) => {
+    if (s.removed) changes[i] = "__RM__";
+    else if (s.item && s.item.className !== s.stockItem?.className) changes[i] = s.item.className;
+    if (s.category === "MissileLauncher" && s.missileItem && s.missileItem.className !== s.stockMissile?.className) {
+      changes[`m${i}`] = s.missileItem.className;
+    }
+  });
+  const params = new URLSearchParams();
+  params.set("ship", state.ship.className);
+  params.set("rule", state.activeRuleId);
+  if (Object.keys(changes).length) params.set("c", btoa(unescape(encodeURIComponent(JSON.stringify(changes)))));
+  history.replaceState(null, "", `#${params.toString()}`);
+}
+
+function loadFromHash() {
+  if (!location.hash || location.hash.length < 2) return false;
+  const params = new URLSearchParams(location.hash.slice(1));
+  const shipCls = params.get("ship");
+  const ruleId = params.get("rule");
+  if (ruleId && state.rules.some((r) => r.id === ruleId)) state.activeRuleId = ruleId;
+  const ship = state.ships.find((s) => s.className === shipCls);
+  if (!ship) return false;
+  selectShip(ship, false);
+  state.slots = extractShipSlots(ship, state.itemMaps);
+  const cRaw = params.get("c");
+  if (cRaw) {
+    try {
+      const ch = JSON.parse(decodeURIComponent(escape(atob(cRaw))));
+      state.slots.forEach((s, i) => {
+        if (ch[i] === "__RM__") s.removed = true;
+        else if (ch[i] && state.itemMaps.byClass.has(ch[i])) {
+          s.item = state.itemMaps.byClass.get(ch[i]);
+          if (s.category === "MissileLauncher") {
+            const m = String(s.item.name || "").match(/MSD-(\d)(\d)(\d)/i);
+            if (m) { s.missileCount = Number(m[2]); s.missileSize = Number(m[3]); }
+          }
+        }
+        if (ch[`m${i}`] && state.itemMaps.byClass.has(ch[`m${i}`])) {
+          s.missileItem = state.itemMaps.byClass.get(ch[`m${i}`]);
+        }
+      });
+    } catch {}
+  }
+  renderPresets();
+  renderAll();
+  return true;
+}
+
+function buildMarkdownReport() {
+  const rule = getActiveRule();
+  const stats = computeHeadlineStats(state.ship, state.slots);
+  const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
+  const route = computeShoppingRoute(state.slots, rule.routeStrategy);
+  const lines = [
+    `## ${state.ship.name} — ${rule.name} 配裝報告`,
+    `- **版本**：${state.patch}`,
+    `- **分享連結**：${location.href}`,
+    `- **武器 DPS**：${fmtNum(stats.burstDps)} Burst / ${fmtNum(stats.sustainedDps)} Sustained（彈速 ${stats.vels.join("/")} m/s）`,
+    `- **護盾**：${fmtNum(stats.shieldHp)} HP / ${fmtNum(stats.shieldRegen)} hp/s`,
+    `- **電力 (${sim.mode.toUpperCase()})**：${sim.used}/${sim.totalGen} pips · 散熱 ${sim.coolingPct}% · 預估 EM ${fmtNum(sim.estEm)}`,
+    ``,
+    `### 採購清單（${route.hubs.length} 個地點，共 ${fmtNum(route.totalCost)} aUEC）`,
+    ...route.lines.map((l) => `- ${l.qty}× \`${l.name}\` — ${l.shop} (${l.location})：${fmtNum(l.subtotal)} aUEC`)
+  ];
+  return lines.join("\n");
+}
+
+async function init() {
+  try {
+    const [shipCat, itemCat] = await Promise.all([
+      fetch("./catalogs/ships_loadout_catalog.json").then((r) => r.json()),
+      fetch("./catalogs/ship_items_catalog.json").then((r) => r.json())
+    ]);
+    state.ships = (shipCat.ships || []).sort((a, b) => a.name.localeCompare(b.name));
+    state.itemMaps = buildItemMaps(itemCat.items || []);
+    state.patch = shipCat.patch || "LIVE";
+    $("lo-patch-pill").textContent = `DATA ${state.patch}`;
+    if ($("lo-catalog-pill")) {
+      $("lo-catalog-pill").textContent = `${fmtNum(state.ships.length)} 艘艦船 · ${fmtNum((itemCat.items || []).length)} 組件`;
+    }
+    loadBuildInfo(shipCat.fetchedUtc || itemCat.fetchedUtc);
+
+    // Wire events
+    const inp = $("ship-search-input");
+    inp.addEventListener("focus", () => renderShipDropdown(inp.value === state.ship?.name ? "" : inp.value));
+    inp.addEventListener("input", () => renderShipDropdown(inp.value));
+    inp.addEventListener("blur", () => setTimeout(() => $("ship-dropdown").classList.add("hidden"), 150));
+
+    $("btn-auto-build").onclick = applyAutoBuild;
+    $("btn-reset-stock").onclick = resetStock;
+    $("btn-open-rules").onclick = () => openRuleModal(false);
+    $("btn-close-rule").onclick = () => $("rule-modal-backdrop").classList.add("hidden");
+    $("btn-src-shop-only").onclick = () => renderSourcesChecklist(["shop"]);
+    $("btn-src-all").onclick = () => renderSourcesChecklist(ALL_SOURCE_IDS);
+    $("btn-rule-save").onclick = saveRuleFromModal;
+    $("btn-rule-new").onclick = () => openRuleModal(true);
+    $("btn-rule-del").onclick = () => {
+      const r = getActiveRule();
+      if (r.builtin) return;
+      state.rules = state.rules.filter((x) => x.id !== r.id);
+      state.activeRuleId = state.rules[0].id;
+      saveRules(state.rules);
+      $("rule-modal-backdrop").classList.add("hidden");
+      applyAutoBuild();
+      showToast("已刪除自訂規則");
+    };
+    $("btn-rule-reset").onclick = () => {
+      state.rules = resetDefaultRules();
+      state.activeRuleId = "pve";
+      $("rule-modal-backdrop").classList.add("hidden");
+      applyAutoBuild();
+      showToast("已還原所有預設規則");
+    };
+    $("btn-rule-export").onclick = () => {
+      const blob = new Blob([JSON.stringify(state.rules, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "wolfsctool-loadout-rules.json";
+      a.click();
+    };
+    $("btn-rule-import").onclick = () => $("file-rule-import").click();
+    $("file-rule-import").onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        if (!Array.isArray(parsed) || !parsed.length) throw new Error("格式錯誤");
+        state.rules = parsed;
+        state.activeRuleId = parsed[0].id;
+        saveRules(state.rules);
+        $("rule-modal-backdrop").classList.add("hidden");
+        applyAutoBuild();
+        showToast(`已匯入 ${parsed.length} 組規則`);
+      } catch (err) {
+        showToast(`匯入失敗：${err.message}`);
+      }
+      e.target.value = "";
+    };
+
+    $("btn-close-swap").onclick = () => $("swap-modal-backdrop").classList.add("hidden");
+    $("swap-search").oninput = renderSwapList;
+    $("swap-source-filter").onchange = renderSwapList;
+    $("btn-swap-stock").onclick = () => {
+      const s = state.slots.find((x) => x.id === state.swapSlotId);
+      if (!s) return;
+      s.removed = false;
+      if (state.swapIsMissile) s.missileItem = s.stockMissile;
+      else s.item = s.stockItem;
+      state.buildMode = "custom";
+      state.manualPips = null;
+      $("swap-modal-backdrop").classList.add("hidden");
+      renderAll();
+      syncUrlHash();
+    };
+    $("btn-swap-remove").onclick = () => {
+      const s = state.slots.find((x) => x.id === state.swapSlotId);
+      if (!s) return;
+      s.removed = true;
+      state.buildMode = "custom";
+      state.manualPips = null;
+      $("swap-modal-backdrop").classList.add("hidden");
+      renderAll();
+      syncUrlHash();
+    };
+
+    document.querySelectorAll("#pwr-mode-tabs .mode-tab").forEach((b) => {
+      b.onclick = () => {
+        state.powerMode = b.dataset.mode;
+        state.manualPips = null;
+        renderPowerAndKpis();
+      };
+    });
+    $("btn-pwr-auto").onclick = () => {
+      state.manualPips = null;
+      renderPowerAndKpis();
+    };
+
+    $("btn-copy-url").onclick = async () => {
+      syncUrlHash();
+      await navigator.clipboard.writeText(location.href);
+      showToast("已複製配裝分享網址！");
+    };
+    $("btn-copy-md").onclick = async () => {
+      await navigator.clipboard.writeText(buildMarkdownReport());
+      showToast("已複製繁中 Markdown 配裝報告！");
+    };
+
+    // Erkul Bookmarklet Export modal & controls
+    $("btn-open-erkul").onclick = openErkulModal;
+    $("btn-close-erkul").onclick = () => $("erkul-modal-backdrop").classList.add("hidden");
+    $("btn-close-erkul-2").onclick = () => $("erkul-modal-backdrop").classList.add("hidden");
+    $("erkul-modal-backdrop").onclick = (e) => {
+      if (e.target === $("erkul-modal-backdrop")) $("erkul-modal-backdrop").classList.add("hidden");
+    };
+    $("btn-copy-bookmarklet-code").onclick = async () => {
+      await navigator.clipboard.writeText(buildErkulBookmarkletHref());
+      showToast("已複製書籤程式碼！可在瀏覽器新增書籤並貼入網址欄。");
+    };
+    const copyErkulPayload = async () => {
+      const p = buildErkulExportPayload();
+      if (!p) return false;
+      await navigator.clipboard.writeText(`WOLFSCTOOL_ERKUL:${JSON.stringify(p)}`);
+      return true;
+    };
+    $("btn-erkul-copy-open").onclick = async () => {
+      if (await copyErkulPayload()) {
+        showToast("已複製配裝資料並開啟 Erkul！切換分頁後點擊書籤列小工具即可。");
+        window.open("https://erkul.games/calculator", "_blank", "noopener");
+      }
+    };
+    $("btn-erkul-copy-only").onclick = async () => {
+      if (await copyErkulPayload()) {
+        showToast("已複製 Erkul 匯入資料！到 Erkul 分頁點書籤小工具即可。");
+      }
+    };
+
+    // Saved Loadouts (My Loadout) modal & controls
+    $("btn-open-saved").onclick = () => openSavedModal(false);
+    $("btn-quick-save-loadout").onclick = () => openSavedModal(true);
+    $("btn-close-saved").onclick = () => $("saved-modal-backdrop").classList.add("hidden");
+    $("saved-modal-backdrop").onclick = (e) => {
+      if (e.target === $("saved-modal-backdrop")) $("saved-modal-backdrop").classList.add("hidden");
+    };
+    $("saved-search").oninput = renderSavedModal;
+    const doSaveCurrent = () => {
+      const snap = snapshotCurrentLoadout($("saved-name-input").value, $("saved-note-input").value);
+      if (!snap) return;
+      state.savedLoadouts.unshift(snap);
+      saveSavedLoadouts(state.savedLoadouts);
+      $("saved-note-input").value = "";
+      renderSavedModal();
+      showToast(`已儲存配裝「${snap.name}」`);
+    };
+    $("btn-save-current-loadout").onclick = doSaveCurrent;
+    $("saved-name-input").onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); doSaveCurrent(); }
+    };
+    $("btn-saved-export").onclick = () => {
+      const blob = new Blob([JSON.stringify(state.savedLoadouts, null, 2)], { type: "application/json" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = "wolfsctool-my-loadouts.json";
+      a.click();
+    };
+    $("btn-saved-import").onclick = () => $("file-saved-import").click();
+    $("file-saved-import").onchange = async (e) => {
+      const f = e.target.files?.[0];
+      if (!f) return;
+      try {
+        const parsed = JSON.parse(await f.text());
+        if (!Array.isArray(parsed)) throw new Error("格式錯誤");
+        const existingIds = new Set(state.savedLoadouts.map((x) => x.id));
+        let added = 0;
+        for (const item of parsed) {
+          if (!item?.shipClass || !item?.name) continue;
+          if (!item.id || existingIds.has(item.id)) {
+            item.id = `lo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+          }
+          state.savedLoadouts.push(item);
+          existingIds.add(item.id);
+          added++;
+        }
+        saveSavedLoadouts(state.savedLoadouts);
+        renderSavedModal();
+        showToast(`已匯入 ${added} 組配裝`);
+      } catch (err) {
+        showToast(`匯入失敗：${err.message}`);
+      }
+      e.target.value = "";
+    };
+    updateSavedBadge();
+
+    // Shopping Cart modal & controls
+    $("btn-add-all-cart").onclick = addAllRouteToCart;
+    $("btn-open-cart").onclick = () => {
+      renderCartModal();
+      $("cart-modal-backdrop").classList.remove("hidden");
+    };
+    $("btn-close-cart").onclick = () => $("cart-modal-backdrop").classList.add("hidden");
+    $("cart-modal-backdrop").onclick = (e) => {
+      if (e.target === $("cart-modal-backdrop")) $("cart-modal-backdrop").classList.add("hidden");
+    };
+    document.querySelectorAll("#cart-group-switch .build-switch-btn").forEach((b) => {
+      b.onclick = () => {
+        state.cartGroupBy = b.dataset.group;
+        renderCartModal();
+      };
+    });
+    $("btn-cart-clear-done").onclick = () => {
+      const before = state.cart.length;
+      state.cart = state.cart.filter((c) => !c.installed);
+      saveCart(state.cart);
+      renderCartModal();
+      renderPowerAndKpis();
+      showToast(`已清除 ${before - state.cart.length} 項已安裝項目`);
+    };
+    $("btn-cart-clear-all").onclick = () => {
+      if (!state.cart.length) return;
+      state.cart = [];
+      saveCart(state.cart);
+      renderCartModal();
+      renderPowerAndKpis();
+      showToast("已清空購物車");
+    };
+    $("btn-cart-copy").onclick = async () => {
+      await navigator.clipboard.writeText(buildCartPendingText());
+      showToast("已複製待採購／待安裝清單！");
+    };
+    updateCartBadge();
+
+    renderPresets();
+    if (!loadFromHash()) {
+      const def = state.ships.find((s) => s.className === "ORIG_m80") || state.ships.find((s) => s.name.includes("Gladius")) || state.ships[0];
+      if (def) selectShip(def, true);
+    }
+  } catch (err) {
+    $("lo-patch-pill").textContent = "載入失敗";
+    showToast(`載入艦船目錄失敗：${err.message}`);
+  }
+}
+
+init();

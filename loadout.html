@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WolfSCTool — Star Citizen 艦船配裝與規則引擎</title>
+  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./loadout.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="topbar-head">
+        <div class="topbar-left">
+          <div class="brand-row">
+            <h1 class="brand-title">WolfSCTool</h1>
+            <span id="lo-patch-pill" class="pill pill-indigo">載入資料中...</span>
+            <span id="lo-catalog-pill" class="pill pill-muted">--</span>
+            <span id="lo-shop-pill" class="pill pill-muted">FleetYards API v1</span>
+          </div>
+          <div id="lo-meta-sub" class="meta-sub">所有配裝與自訂規則僅儲存於本機瀏覽器，不會上傳至網路 · 即時模擬電力／EM 與最少跑點採購路線</div>
+        </div>
+        <nav class="site-nav" aria-label="主要功能切換">
+          <div class="site-nav-group">
+            <a href="./index.html" class="site-nav-btn">Log 儀表板</a>
+            <a href="./loadout.html" class="site-nav-btn active" aria-current="page">艦船配裝器</a>
+          </div>
+        </nav>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-open-erkul" class="btn btn-erkul btn-sm">匯出到 Erkul ↗</button>
+        <button id="btn-copy-url" class="btn btn-secondary btn-sm">複製分享網址</button>
+        <button id="btn-copy-md" class="btn btn-secondary btn-sm">複製繁中報告</button>
+        <div class="topbar-actions-right">
+          <button id="btn-open-saved" class="btn btn-secondary btn-sm">📂 我的配裝 <span id="saved-count-badge" class="cart-badge saved-badge">0</span></button>
+          <button id="btn-open-cart" class="btn btn-primary btn-sm">🛒 購物車 <span id="cart-count-badge" class="cart-badge">0</span></button>
+        </div>
+      </div>
+    </header>
+
+    <div id="lo-toast" class="toast hidden"></div>
+
+    <!-- Ship & Build Type Selector -->
+    <section class="card lo-selector-card">
+      <div class="lo-selector-row">
+        <div class="ship-picker-wrap">
+          <input id="ship-search-input" class="ship-picker-input" type="text" placeholder="搜尋艦船（例如 M80, Gladius, Guardian MX, Golem OX...）" autocomplete="off" />
+          <div id="ship-dropdown" class="ship-dropdown hidden"></div>
+        </div>
+        <div id="ship-meta-badges" class="brand-row" style="flex:1;"></div>
+        <div class="lo-selector-controls">
+          <button id="btn-quick-save-loadout" class="btn btn-secondary btn-sm" title="將目前艦船配裝儲存到「我的配裝」">💾 儲存配裝</button>
+          <button id="btn-open-rules" class="btn btn-primary btn-sm">⚙ 編輯配裝規則</button>
+          <span id="build-tweaked-pill" class="pill pill-muted hidden" title="你已手動更換或移除組件">已微調</span>
+          <div class="build-switch" role="group" aria-label="配裝模式切換">
+            <button id="btn-auto-build" type="button" class="build-switch-btn active">⚡ 依規則自動配裝</button>
+            <button id="btn-reset-stock" type="button" class="build-switch-btn">還原原廠</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="preset-bar" id="preset-bar"></div>
+      <div id="active-rule-summary" class="meta-sub" style="margin-top:8px;"></div>
+    </section>
+
+    <!-- Main 2-Column Workspace -->
+    <div class="lo-main-grid">
+      <!-- Left: Loadout Slots + Shopping Route -->
+      <div class="lo-col">
+        <section class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">配裝槽位總覽（點擊任意列手動微調）</h2>
+              <div class="meta-sub">左側藍條表示已變更；雙冷卻器艦船可直接拆空多餘冷卻器</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width:140px;">槽位</th>
+                  <th>裝備組件</th>
+                  <th style="width:92px;">來源</th>
+                  <th style="width:180px;">關鍵數據</th>
+                  <th style="width:88px;">操作</th>
+                </tr>
+              </thead>
+              <tbody id="lo-slots-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">採購清單與預算 <span id="route-strategy-badge" class="pill pill-indigo" style="margin-left:6px;">最少跑點優先</span></h2>
+              <div id="route-summary-sub" class="meta-sub">尚未有需購買組件</div>
+            </div>
+            <button id="btn-add-all-cart" class="btn btn-primary btn-sm">+ 全部加入購物車</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th style="width:52px;">數量</th>
+                  <th>組件名稱</th>
+                  <th>購買商店與地點</th>
+                  <th style="width:100px;text-align:right;">單價</th>
+                  <th style="width:105px;text-align:right;">小計</th>
+                  <th style="width:74px;text-align:center;">購物車</th>
+                </tr>
+              </thead>
+              <tbody id="lo-route-tbody"></tbody>
+            </table>
+          </div>
+          <div id="lo-loot-box" class="meta-sub" style="margin-top:10px;"></div>
+        </section>
+      </div>
+
+      <!-- Right: Power Management & Stealth Simulator -->
+      <div class="lo-col">
+        <section class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">Power Management 模擬器</h2>
+              <div id="pwr-priority-sub" class="meta-sub">優先序：維生(1) → 護盾 → 武器 → 冷卻 → 引擎 → 雷達</div>
+            </div>
+            <button id="btn-pwr-auto" class="btn btn-secondary btn-sm">Auto 重算</button>
+          </div>
+
+          <div class="mode-tabs" id="pwr-mode-tabs">
+            <button class="mode-tab active" data-mode="scm">SCM 戰鬥</button>
+            <button class="mode-tab" data-mode="nav">NAV 躍遷</button>
+            <button class="mode-tab" data-mode="sneak_scm">潛行 SCM</button>
+            <button class="mode-tab" data-mode="sneak_nav">潛行 NAV</button>
+          </div>
+
+          <div id="dual-profile-strip" class="dual-profile-strip hidden"></div>
+
+          <div class="pip-list" id="pwr-pip-list"></div>
+
+          <div class="pwr-summary-grid">
+            <div class="pwr-mini">
+              <div class="pwr-mini-label">已分配 / 總電力</div>
+              <div class="pwr-mini-val" id="pwr-total-val">0 / 0</div>
+            </div>
+            <div class="pwr-mini">
+              <div class="pwr-mini-label">預估散熱容量</div>
+              <div class="pwr-mini-val" id="pwr-cool-val">--%</div>
+            </div>
+            <div class="pwr-mini">
+              <div class="pwr-mini-label">預估 EM / Aim</div>
+              <div class="pwr-mini-val" id="pwr-em-val">--</div>
+            </div>
+          </div>
+          <div id="pwr-verdict-box" class="meta-sub" style="margin-top:10px;"></div>
+        </section>
+
+        <!-- Headline KPI Strip (matched to Power Management column width) -->
+        <section class="kpi-grid lo-kpi-side">
+          <div class="card kpi-card">
+            <div class="kpi-label">武器 DPS（爆發 / 持續）</div>
+            <div class="kpi-value"><span id="kpi-dps-burst">0</span> <span class="kpi-unit">/ <span id="kpi-dps-sust">0</span></span></div>
+            <div class="kpi-sub" id="kpi-dps-vel">彈速 -- m/s</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">護盾血量 / 回充</div>
+            <div class="kpi-value"><span id="kpi-shd-hp">0</span> <span class="kpi-unit">HP</span></div>
+            <div class="kpi-sub" id="kpi-shd-regen">0 hp/s 回充</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">飛彈總傷害 / 躍遷引擎</div>
+            <div class="kpi-value"><span id="kpi-msl-dmg">0</span> <span class="kpi-unit">dmg</span></div>
+            <div class="kpi-sub" id="kpi-qt-info">QT: --</div>
+          </div>
+          <div class="card kpi-card">
+            <div class="kpi-label">採購總花費 / 跑點數</div>
+            <div class="kpi-value"><span id="kpi-shop-cost">0</span> <span class="kpi-unit">aUEC</span></div>
+            <div class="kpi-sub" id="kpi-shop-stops">0 個地點</div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <!-- Site Footer: Last Update Time & All Data Sources -->
+    <footer class="site-footer">
+      <div class="footer-row">
+        <span><strong>WolfSCTool</strong> · 網站最後更新時間：<span id="site-last-updated" class="mono">--</span></span>
+        <a href="https://github.com/cyrus227/WolfSCTool" target="_blank" rel="noopener noreferrer">GitHub 專案原始碼 ↗</a>
+      </div>
+      <div class="footer-sources">
+        <span>資料來源：</span>
+        <a href="https://github.com/StarCitizenWiki/scunpacked-data" target="_blank" rel="noopener noreferrer">StarCitizenWiki / scunpacked-data</a>（艦船插槽與組件數值，每日自動更新）·
+        <a href="https://fleetyards.net/" target="_blank" rel="noopener noreferrer">FleetYards API v1</a>（遊戲內商店售價與販售地點）·
+        <a href="https://finder.cstone.space/" target="_blank" rel="noopener noreferrer">Cornerstone Universal Item Finder</a>（物品詳情查詢連結）·
+        <span>自訂配裝規則僅存於本機瀏覽器 localStorage，不經任何伺服器</span>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Erkul Bookmarklet Export Modal -->
+  <div id="erkul-modal-backdrop" class="lo-modal-backdrop hidden">
+    <div class="lo-modal">
+      <div class="lo-modal-head">
+        <strong>⚡ 匯出到 Erkul（純靜態自動點選書籤小工具）</strong>
+        <button id="btn-close-erkul" class="btn btn-secondary btn-sm">關閉</button>
+      </div>
+      <div class="lo-modal-body">
+        <div class="erkul-step-card">
+          <div class="erkul-step-title">步驟 1：安裝書籤小工具（只需設定一次）</div>
+          <div class="meta-sub" style="margin:4px 0 10px;">
+            把下面這顆藍紫色按鈕<strong>直接拖曳到瀏覽器書籤列</strong>（若沒看到書籤列可按 <code>Ctrl + Shift + B</code> 顯示）：
+          </div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <a id="erkul-bookmarklet-link" class="btn btn-primary btn-sm erkul-drag-btn" href="#" onclick="event.preventDefault();alert('請直接把這顆按鈕「拖曳」到瀏覽器書籤列，再到 erkul.games 頁面點擊它！');" title="拖曳到瀏覽器書籤列">⚡ WolfSCTool → Erkul</a>
+            <button id="btn-copy-bookmarklet-code" type="button" class="btn btn-secondary btn-sm">複製書籤程式碼（手動新增用）</button>
+          </div>
+        </div>
+
+        <div class="erkul-step-card" style="margin-top:10px;">
+          <div class="erkul-step-title">步驟 2：複製目前配裝並前往 Erkul</div>
+          <div id="erkul-diff-preview" class="meta-sub" style="margin:6px 0 10px;"></div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <button id="btn-erkul-copy-open" type="button" class="btn btn-primary btn-sm">📋 複製配裝並開啟 Erkul ↗</button>
+            <button id="btn-erkul-copy-only" type="button" class="btn btn-secondary btn-sm">僅複製匯入資料</button>
+            <a href="https://erkul.games/calculator" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm" style="text-decoration:none;">直接開啟 Erkul ↗</a>
+          </div>
+        </div>
+
+        <div class="erkul-step-card" style="margin-top:10px;">
+          <div class="erkul-step-title">步驟 3：在 Erkul 分頁點擊書籤列上的「⚡ WolfSCTool → Erkul」</div>
+          <div class="meta-sub" style="margin-top:4px;">
+            小工具會讀取剪貼簿（若瀏覽器未授權會彈出視窗讓你貼上），自動幫你選船、依序開啟換件視窗並套用組件，完成後右下角會顯示進度與未匹配項目（若有），接著按 Erkul 的 <strong>Share</strong> 即可取得 <code>erkul.games/s/xxxx</code> 短網址！
+          </div>
+        </div>
+      </div>
+      <div class="lo-modal-foot">
+        <span class="meta-sub">100% 純靜態本機執行，完全不經過任何第三方代理伺服器</span>
+        <button id="btn-close-erkul-2" class="btn btn-secondary btn-sm">完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Saved Loadouts Modal (My Loadout) -->
+  <div id="saved-modal-backdrop" class="lo-modal-backdrop hidden">
+    <div class="lo-modal lo-modal-wide">
+      <div class="lo-modal-head">
+        <strong>📂 我的配裝（My Loadout）</strong>
+        <button id="btn-close-saved" class="btn btn-secondary btn-sm">關閉</button>
+      </div>
+      <div class="lo-modal-body">
+        <div class="saved-save-bar">
+          <input id="saved-name-input" class="select-input" style="flex:1.4;min-width:180px;" type="text" placeholder="輸入配裝名稱（例如：M80 潛行賞金）..." />
+          <input id="saved-note-input" class="select-input" style="flex:1;min-width:140px;" type="text" placeholder="備註（選填）" />
+          <button id="btn-save-current-loadout" class="btn btn-primary btn-sm">💾 儲存目前配裝</button>
+        </div>
+        <div class="filter-bar" style="margin-bottom:10px;">
+          <input id="saved-search" class="select-input" style="flex:1;" type="search" placeholder="搜尋已儲存的配裝名稱、艦船或備註..." />
+        </div>
+        <div class="table-wrap" style="max-height:54vh;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>配裝名稱／備註</th>
+                <th style="width:150px;">艦船</th>
+                <th style="width:140px;">規則／模式</th>
+                <th style="width:210px;">摘要數據</th>
+                <th style="width:128px;">儲存時間</th>
+                <th style="width:146px;text-align:right;">操作</th>
+              </tr>
+            </thead>
+            <tbody id="saved-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="lo-modal-foot">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-saved-export" class="btn btn-secondary btn-sm">匯出配裝 JSON</button>
+          <button id="btn-saved-import" class="btn btn-secondary btn-sm">匯入配裝 JSON</button>
+          <input id="file-saved-import" type="file" accept=".json" class="hidden" />
+        </div>
+        <span class="meta-sub">所有配裝皆獨立儲存於本機瀏覽器 localStorage</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Shopping Cart Modal -->
+  <div id="cart-modal-backdrop" class="lo-modal-backdrop hidden">
+    <div class="lo-modal lo-modal-wide">
+      <div class="lo-modal-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>🛒 採購購物車</strong>
+          <div class="build-switch" id="cart-group-switch" role="group" aria-label="購物車分組方式">
+            <button type="button" class="build-switch-btn active" data-group="hub">依地點</button>
+            <button type="button" class="build-switch-btn" data-group="ship">依艦船</button>
+          </div>
+        </div>
+        <button id="btn-close-cart" class="btn btn-secondary btn-sm">關閉</button>
+      </div>
+      <div class="lo-modal-body">
+        <div id="cart-summary-bar" class="cart-summary-bar"></div>
+        <div class="table-wrap" style="max-height:58vh;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width:130px;">目標艦船</th>
+                <th style="width:92px;">數量</th>
+                <th>組件名稱</th>
+                <th>購買商店／取得來源</th>
+                <th style="width:105px;text-align:right;">小計</th>
+                <th style="width:68px;text-align:center;">已購買</th>
+                <th style="width:68px;text-align:center;">已安裝</th>
+                <th style="width:46px;text-align:center;">移除</th>
+              </tr>
+            </thead>
+            <tbody id="cart-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="lo-modal-foot">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button id="btn-cart-clear-done" class="btn btn-secondary btn-sm">清除已安裝項目</button>
+          <button id="btn-cart-clear-all" class="btn btn-danger-ghost">清空購物車</button>
+        </div>
+        <button id="btn-cart-copy" class="btn btn-secondary btn-sm">複製待買清單</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Swap Component Modal -->
+  <div id="swap-modal-backdrop" class="lo-modal-backdrop hidden">
+    <div class="lo-modal lo-modal-wide">
+      <div class="lo-modal-head">
+        <strong id="swap-modal-title">更換組件</strong>
+        <button id="btn-close-swap" class="btn btn-secondary btn-sm">關閉</button>
+      </div>
+      <div class="lo-modal-body">
+        <div class="filter-bar" style="margin-bottom:10px;">
+          <input id="swap-search" class="select-input" style="flex:1;" type="search" placeholder="搜尋組件名稱..." />
+          <select id="swap-source-filter" class="select-input">
+            <option value="rule">依目前規則允許來源</option>
+            <option value="all">全部來源</option>
+            <option value="shop">遊戲內商店可購</option>
+            <option value="craftable">可製作（有藍圖 🔧）</option>
+            <option value="qv_logistics">QV Logistics Station (Nyx)</option>
+            <option value="cz">Contested Zones (Pyro)</option>
+            <option value="exec_hangar">PYAM Executive Hangar (Pyro)</option>
+            <option value="hathor">Hathor OLP / PAF (Stanton)</option>
+            <option value="other_loot">其他掉落限定</option>
+          </select>
+          <label class="toggle-label" id="swap-apply-all-wrap">
+            <input id="swap-apply-all" type="checkbox" checked />
+            <span>套用到同類槽位</span>
+          </label>
+        </div>
+        <div class="table-wrap" style="max-height:60vh;">
+          <table class="data-table">
+            <thead id="swap-thead"></thead>
+            <tbody id="swap-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="lo-modal-foot">
+        <div style="display:flex;gap:8px;">
+          <button id="btn-swap-stock" class="btn btn-secondary btn-sm">還原原廠</button>
+          <button id="btn-swap-remove" class="btn btn-secondary btn-sm hidden">移除此冷卻器（留空）</button>
+        </div>
+        <span class="meta-sub">點擊任一列立即套用</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rule Editor Modal -->
+  <div id="rule-modal-backdrop" class="lo-modal-backdrop hidden">
+    <div class="lo-modal">
+      <div class="lo-modal-head">
+        <strong id="rule-modal-title">編輯配裝規則</strong>
+        <button id="btn-close-rule" class="btn btn-secondary btn-sm">關閉</button>
+      </div>
+      <div class="lo-modal-body">
+        <div class="rule-grid">
+          <div class="rule-field">
+            <label>規則類型名稱</label>
+            <input id="rf-name" class="select-input" type="text" />
+          </div>
+          <div class="rule-field rule-field-full">
+            <div class="source-checklist-head">
+              <label style="margin:0;">允許組件來源（可複選）</label>
+              <div style="display:flex;gap:6px;">
+                <button type="button" id="btn-src-shop-only" class="prio-btn">僅商店</button>
+                <button type="button" id="btn-src-all" class="prio-btn">全選</button>
+              </div>
+            </div>
+            <div id="rf-sources-checklist" class="source-checklist"></div>
+          </div>
+          <div class="rule-field">
+            <label>主武器策略</label>
+            <select id="rf-weapon" class="select-input">
+              <option value="energy_dps">最高持續 DPS（能量優先）</option>
+              <option value="high_vel">最高彈速能量連發（CF / 纏鬥）</option>
+              <option value="ballistic">實彈最高 DPS</option>
+              <option value="keep_stock">保留原廠武器</option>
+            </select>
+          </div>
+          <div class="rule-field">
+            <label>護盾策略</label>
+            <select id="rf-shield" class="select-input">
+              <option value="high_hp_eff">高血量高效率（兼顧省電）</option>
+              <option value="max_hp">絕對最高血量</option>
+              <option value="stealth">隱匿類護盾優先</option>
+              <option value="keep_stock">保留原廠護盾</option>
+            </select>
+          </div>
+          <div class="rule-field">
+            <label>躍遷引擎策略</label>
+            <select id="rf-qt" class="select-input">
+              <option value="balanced">速度與航程平衡（Atlas / Hemera）</option>
+              <option value="fastest">極速優先</option>
+              <option value="stealth">隱匿低 EM 躍遷（Zephyr / Bolt）</option>
+              <option value="keep_stock">保留原廠躍遷</option>
+            </select>
+          </div>
+          <div class="rule-field">
+            <label>雷達策略</label>
+            <select id="rf-radar" class="select-input">
+              <option value="low_pip_high_aim">最少電力格數換最高 Aim-Assist</option>
+              <option value="lowest_em">最低 EM（潛行優先，如 Abetti）</option>
+              <option value="max_aim">絕對最遠 Aim-Assist</option>
+              <option value="keep_stock">保留原廠雷達</option>
+            </select>
+          </div>
+          <div class="rule-field">
+            <label>採購路線最佳化</label>
+            <select id="rf-route" class="select-input">
+              <option value="fewest_stops">最少跑點優先（略貴無妨）</option>
+              <option value="cheapest">最低總價優先</option>
+            </select>
+          </div>
+          <div class="rule-field">
+            <label>維生固定電力格數（戰鬥模式）</label>
+            <input id="rf-life" class="select-input" type="number" min="0" max="2" value="1" />
+          </div>
+        </div>
+
+        <div class="rule-grid" style="margin-top:12px;">
+          <div class="rule-field">
+            <label>硬體與飛彈規則</label>
+            <label class="rule-check"><input id="rf-match-vel" type="checkbox" /> 主武器彈速一致化</label>
+            <label class="rule-check"><input id="rf-max-rack" type="checkbox" /> 可換飛彈架一律選最大飛彈尺寸</label>
+            <label class="rule-check"><input id="rf-em-msl" type="checkbox" /> S1–S3 飛彈一律使用 EM 飛彈</label>
+            <label class="rule-check"><input id="rf-keep-pp" type="checkbox" /> 發電廠夠用就保留原廠（不硬追最高）</label>
+            <label class="rule-check"><input id="rf-keep-cool" type="checkbox" /> 冷卻器夠用就保留原廠</label>
+            <label class="rule-check"><input id="rf-rm-cool" type="checkbox" /> 雙冷卻器單顆夠用時自動拆除第 2 顆</label>
+            <label class="rule-check" title="大型艦船（S5 以上）電力充裕，勾選後會自動忽略省電策略、改裝 Aim-Assist 最遠的雷達；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船改裝最遠 Aim-Assist（僅 S5 以下省電）</label>
+          </div>
+          <div class="rule-field">
+            <label>SCM 電力分配優先序（由高到低）</label>
+            <div id="rf-prio-list" class="prio-list"></div>
+            <label class="rule-check" style="margin-top:8px;"><input id="rf-stealth-dual" type="checkbox" /> 啟用雙模式隱匿（潛行關閉武/盾/維生）</label>
+            <label class="rule-check"><input id="rf-stealth-nav" type="checkbox" /> 潛行 NAV：引擎 1 / 雷達 1 / 維生 0</label>
+          </div>
+        </div>
+      </div>
+      <div class="lo-modal-foot">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button id="btn-rule-new" class="btn btn-secondary btn-sm">+ 新增自訂類型</button>
+          <button id="btn-rule-del" class="btn btn-secondary btn-sm">刪除自訂類型</button>
+          <button id="btn-rule-export" class="btn btn-secondary btn-sm">匯出規則 JSON</button>
+          <button id="btn-rule-import" class="btn btn-secondary btn-sm">匯入規則 JSON</button>
+          <input id="file-rule-import" type="file" accept=".json" class="hidden" />
+          <button id="btn-rule-reset" class="btn btn-secondary btn-sm">還原預設</button>
+        </div>
+        <button id="btn-rule-save" class="btn btn-primary btn-sm">儲存並套用規則</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/loadout-app.js"></script>
+</body>
+</html>

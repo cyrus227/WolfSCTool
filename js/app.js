@@ -15,12 +15,14 @@ let overrides = {
   dismissedItems: {},
   manualItems: [],
   lastKnownBranch: "",
-  patchRules: []
+  patchRules: [],
+  contractRewards: {}
 };
 let selectedCatalogItem = null;
 let cachedFileEntries = [];
 let bpCatalog = null;
 let itemCatalog = null;
+let contractRewardsCatalog = null;
 
 let activeTab = "blueprints";
 let globalSearch = "";
@@ -613,6 +615,42 @@ function renderPlaytime() {
       }).join("");
 }
 
+function lookupContractReward(title) {
+  const key = String(title || "").trim().toLowerCase();
+  const customVal = overrides.contractRewards && overrides.contractRewards[key];
+  let dbMatch = null;
+  if (contractRewardsCatalog && key) {
+    dbMatch = contractRewardsCatalog.exact?.[key] || null;
+    if (!dbMatch && Array.isArray(contractRewardsCatalog._compiledTemplates)) {
+      for (const tpl of contractRewardsCatalog._compiledTemplates) {
+        if (tpl.re.test(title)) {
+          dbMatch = tpl;
+          break;
+        }
+      }
+    }
+    // Fallback: strip trailing " - ..." or " (...)" if exact didn't match
+    if (!dbMatch) {
+      const stripped = key.replace(/\s*[-–(].*$/, "").trim();
+      if (stripped && stripped !== key) {
+        dbMatch = contractRewardsCatalog.exact?.[stripped] || null;
+      }
+    }
+  }
+  const hasCustom = typeof customVal === "number" && !Number.isNaN(customVal) && customVal >= 0;
+  const unit = hasCustom ? customVal : (dbMatch ? dbMatch.avg : 0);
+  return {
+    key,
+    unit,
+    min: dbMatch ? dbMatch.min : 0,
+    max: dbMatch ? dbMatch.max : 0,
+    avg: dbMatch ? dbMatch.avg : 0,
+    isRange: !!(dbMatch && dbMatch.min !== dbMatch.max),
+    isCustom: hasCustom,
+    matched: hasCustom || !!dbMatch
+  };
+}
+
 function renderContracts() {
   const ct = DATA.contracts || { acceptedCount: 0, completedCount: 0, failedCount: 0, completionRate: 0, topContracts: [], history: [] };
   $("kpi-ct-accepted").textContent = ct.acceptedCount;
@@ -620,20 +658,70 @@ function renderContracts() {
   $("kpi-ct-failed").textContent = ct.failedCount;
   $("kpi-ct-rate").textContent = ct.completionRate;
 
+  let totalEstAuec = 0;
+  let matchedCompleted = 0;
+  for (const c of ct.topContracts || []) {
+    const rw = lookupContractReward(c.title);
+    if (rw.matched && c.completed > 0) {
+      totalEstAuec += rw.unit * c.completed;
+      matchedCompleted += c.completed;
+    }
+  }
+  const totalHours = Number(DATA.playtime?.totalHours || 0);
+  const hourly = totalHours > 0 ? Math.round(totalEstAuec / totalHours) : 0;
+  $("kpi-ct-auec").textContent = totalEstAuec.toLocaleString("en-US");
+  $("kpi-ct-hourly").textContent = hourly.toLocaleString("en-US");
+  $("kpi-ct-matched").textContent = ct.completedCount > 0
+    ? `已比對 ${matchedCompleted} / ${ct.completedCount} 筆完成合約 · scmdb.net`
+    : "來源 scmdb.net";
+
   const q = globalSearch.trim().toLowerCase();
-  const topList = (ct.topContracts || []).filter((c) => !q || c.title.toLowerCase().includes(q)).slice(0, 20);
-  $("contracts-top-tbody").innerHTML = topList.length === 0
-    ? `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">尚無合約統計紀錄</td></tr>`
+  const topList = (ct.topContracts || []).filter((c) => !q || c.title.toLowerCase().includes(q)).slice(0, 40);
+  const tbody = $("contracts-top-tbody");
+  tbody.innerHTML = topList.length === 0
+    ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px;">尚無合約統計紀錄</td></tr>`
     : topList.map((c) => {
         const bpBadge = c.bpDrops > 0 ? `<span class="pill pill-green">★ ${c.bpDrops} 張</span>` : `<span class="meta-sub" style="margin:0;">--</span>`;
+        const rw = lookupContractReward(c.title);
+        const subtotal = rw.matched && c.completed > 0 ? rw.unit * c.completed : 0;
+        const hint = rw.isCustom
+          ? `<span class="meta-sub" style="margin:0;color:#fde68a;">自訂（清除還原）</span>`
+          : (rw.isRange
+              ? `<span class="meta-sub" style="margin:0;">區間 ${rw.min.toLocaleString("en-US")}–${rw.max.toLocaleString("en-US")}</span>`
+              : (rw.matched ? `<span class="meta-sub" style="margin:0;">scmdb 精準值</span>` : `<span class="meta-sub" style="margin:0;">未匹配（可自訂）</span>`));
+        const valAttr = rw.isCustom ? String(rw.unit) : "";
+        const phAttr = rw.avg > 0 ? String(rw.avg) : "輸入 aUEC";
         return `<tr>
           <td><strong>${escapeHtml(c.title)}</strong></td>
           <td class="mono">${c.accepted}</td>
           <td class="mono" style="color:#86efac;">${c.completed}</td>
           <td class="mono" style="color:var(--text-muted);">${c.failed}</td>
           <td>${bpBadge}</td>
+          <td style="text-align:right;">
+            <div class="ct-reward-wrap">
+              <input type="number" min="0" step="500" class="ct-reward-input ${rw.isCustom ? "is-custom" : ""}" data-ct-key="${escapeHtml(rw.key)}" value="${valAttr}" placeholder="${phAttr}" title="留空使用 scmdb.net 預設平均值，輸入數字可覆寫此合約單次獎金" />
+              ${hint}
+            </div>
+          </td>
+          <td class="mono" style="text-align:right;color:${subtotal > 0 ? "#fde68a" : "var(--text-muted)"};">${subtotal > 0 ? subtotal.toLocaleString("en-US") : "--"}</td>
         </tr>`;
       }).join("");
+
+  tbody.querySelectorAll(".ct-reward-input").forEach((inp) => {
+    inp.onchange = async () => {
+      const k = inp.dataset.ctKey;
+      const raw = inp.value.trim();
+      if (!overrides.contractRewards) overrides.contractRewards = {};
+      if (raw === "") {
+        delete overrides.contractRewards[k];
+      } else {
+        const num = Math.max(0, Math.round(Number(raw) || 0));
+        overrides.contractRewards[k] = num;
+      }
+      await saveOverrides();
+      renderContracts();
+    };
+  });
 
   const hist = (ct.history || []).filter((c) => !q || c.title.toLowerCase().includes(q));
   const slice = hist.slice(0, contractsVisibleLimit);
@@ -1072,7 +1160,8 @@ $("file-import-backup").addEventListener("change", async (e) => {
       dismissedItems: ov.dismissedItems || {},
       manualItems: Array.isArray(ov.manualItems) ? ov.manualItems : [],
       lastKnownBranch: ov.lastKnownBranch || "",
-      patchRules: Array.isArray(ov.patchRules) ? ov.patchRules : []
+      patchRules: Array.isArray(ov.patchRules) ? ov.patchRules : [],
+      contractRewards: (ov.contractRewards && typeof ov.contractRewards === "object") ? ov.contractRewards : {}
     };
     await saveOverrides();
     rebuildAndRender(await db.getMeta("lastSyncStats"));
@@ -1081,6 +1170,23 @@ $("file-import-backup").addEventListener("change", async (e) => {
     showToast("匯入備份失敗：" + err.message, "err");
   } finally { e.target.value = ""; }
 });
+
+async function loadContractRewardsCatalog() {
+  try {
+    const res = await fetch("./catalogs/contracts_rewards_catalog.json", { cache: "no-cache" });
+    if (!res.ok) return;
+    const cat = await res.json();
+    cat._compiledTemplates = (cat.templates || []).map((t) => {
+      try {
+        return { ...t, re: new RegExp(t.pattern, "i") };
+      } catch {
+        return null;
+      }
+    }).filter(Boolean);
+    contractRewardsCatalog = cat;
+    if (DATA) renderContracts();
+  } catch {}
+}
 
 async function loadBuildInfo() {
   try {
@@ -1106,7 +1212,8 @@ async function init() {
       dismissedItems: savedOv.dismissedItems || {},
       manualItems: Array.isArray(savedOv.manualItems) ? savedOv.manualItems : [],
       lastKnownBranch: savedOv.lastKnownBranch || "",
-      patchRules: Array.isArray(savedOv.patchRules) ? savedOv.patchRules : []
+      patchRules: Array.isArray(savedOv.patchRules) ? savedOv.patchRules : [],
+      contractRewards: (savedOv.contractRewards && typeof savedOv.contractRewards === "object") ? savedOv.contractRewards : {}
     };
   }
   const savedAutoWatch = await db.getMeta("autoWatch");
@@ -1125,6 +1232,7 @@ async function init() {
 
   rebuildAndRender(lastStats);
   loadBuildInfo();
+  loadContractRewardsCatalog();
 
   // Check previously saved directory handle
   if (supportsFsApi) {

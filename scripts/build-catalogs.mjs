@@ -22,15 +22,20 @@ async function buildBlueprints() {
   const raw = await fetchJson(url);
   const seen = new Set();
   const list = [];
+  const byOutputUuid = new Map();
+  const byOutputClass = new Map();
 
   for (const it of raw) {
     const o = it.Output || {};
     const clean = cleanName(o.Name || it.Key || "");
     const norm = clean.toLowerCase();
+    const bpUuid = it.UUID || "";
+    if (o.UUID) byOutputUuid.set(String(o.UUID).toLowerCase(), bpUuid);
+    if (o.Class) byOutputClass.set(String(o.Class).toLowerCase(), bpUuid);
     if (!norm || seen.has(norm)) continue;
     seen.add(norm);
     list.push({
-      id: it.UUID || it.Key || norm,
+      id: bpUuid || it.Key || norm,
       outputUuid: o.UUID || "",
       name: clean,
       normalizedName: norm,
@@ -50,6 +55,7 @@ async function buildBlueprints() {
   };
   fs.writeFileSync(path.join(OUT_DIR, "blueprints_catalog.json"), JSON.stringify(payload), "utf8");
   console.log(`Wrote ${list.length} blueprints.`);
+  return { byOutputUuid, byOutputClass };
 }
 
 async function buildItems() {
@@ -83,8 +89,362 @@ async function buildItems() {
   console.log(`Wrote ${count} compact items.`);
 }
 
-await buildBlueprints();
+async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOutputClass: new Map() }) {
+  const shipsUrl = "https://raw.githubusercontent.com/StarCitizenWiki/scunpacked-data/master/ships.json";
+  const itemsUrl = "https://raw.githubusercontent.com/StarCitizenWiki/scunpacked-data/master/ship-items.json";
+  console.log("Fetching ships.json & ship-items.json + FleetYards shop availability...");
+
+  const [shipsRaw, itemsRaw] = await Promise.all([fetchJson(shipsUrl), fetchJson(itemsUrl)]);
+
+  // Fetch FleetYards shop availability (paginated 240/page, skip paints)
+  const shopsByRef = new Map();
+  const shopsByKey = new Map();
+  const shopsByName = new Map();
+  let page = 1;
+  let totalPages = 1;
+  while (page <= totalPages) {
+    const fy = await fetchJson(`https://api.fleetyards.net/v1/components?perPage=240&page=${page}`);
+    if (page === 1 && fy?.meta?.pagination?.totalPages) {
+      totalPages = Number(fy.meta.pagination.totalPages) || 1;
+    }
+    for (const c of fy.items || []) {
+      if (c.category === "paints") continue;
+      const soldAt = c.availability?.soldAt || [];
+      if (!soldAt.length) continue;
+      const offers = [];
+      for (const s of soldAt) {
+        const price = Math.round(Number(s.price) || 0);
+        if (price <= 0) continue;
+        const shopName = s.shop?.name || s.location || "Shop";
+        const hub = s.shop?.location?.name || shopName;
+        const parent = s.shop?.location?.parentName || "";
+        const location = parent && parent !== hub ? `${parent} > ${hub}` : hub;
+        offers.push({ shop: `${shopName} (${hub})`, hub, location, price });
+      }
+      if (!offers.length) continue;
+      if (c.scRef) shopsByRef.set(String(c.scRef), offers);
+      if (c.scKey) shopsByKey.set(String(c.scKey).toLowerCase(), offers);
+      const norm = String(c.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+      if (norm) shopsByName.set(norm, offers);
+    }
+    page++;
+  }
+
+  // Fetch FleetYards blueprints (paginated 100/page) for direct fleetyards.net/blueprints/<slug> links
+  const fyBpSlugByRef = new Map();
+  const fyBpSlugByName = new Map();
+  try {
+    let bpPage = 1;
+    let bpTotalPages = 1;
+    while (bpPage <= bpTotalPages) {
+      const fyb = await fetchJson(`https://api.fleetyards.net/v1/blueprints?perPage=100&page=${bpPage}`);
+      if (bpPage === 1 && fyb?.meta?.pagination?.totalPages) {
+        bpTotalPages = Number(fyb.meta.pagination.totalPages) || 1;
+      }
+      for (const b of fyb.items || []) {
+        if (!b.slug) continue;
+        if (b.scRef) fyBpSlugByRef.set(String(b.scRef).toLowerCase(), b.slug);
+        if (b.name) fyBpSlugByName.set(String(b.name).trim().toLowerCase(), b.slug);
+      }
+      bpPage++;
+    }
+    console.log(`Fetched ${fyBpSlugByRef.size} FleetYards blueprint slugs.`);
+  } catch (err) {
+    console.warn("FleetYards blueprints fetch skipped:", err.message);
+  }
+
+  const keepTypes = new Set([
+    "WeaponGun", "Shield", "PowerPlant", "Cooler", "QuantumDrive",
+    "Missile", "MissileLauncher", "Radar", "JumpDrive", "LifeSupport",
+    "WeaponMining", "SalvageHead", "SalvageModifier", "MiningModifier", "Turret", "TurretBase"
+  ]);
+  const idxItems = [];
+  for (const it of itemsRaw) {
+    const tp = String(it.type || "");
+    if (!keepTypes.has(tp) || !it.stdItem) continue;
+    const std = it.stdItem;
+    const uuid = String(it.reference || "");
+    const clsKey = String(it.className || "").toLowerCase();
+    const norm = String(it.name || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    const shops = (uuid && shopsByRef.get(uuid)) || (clsKey && shopsByKey.get(clsKey)) || (norm && shopsByName.get(norm)) || [];
+    const minPrice = shops.length ? Math.min(...shops.map((s) => s.price)) : 0;
+
+    const pwrUsage = std.ResourceNetwork?.Usage?.Power || {};
+    const pwrMin = Number(pwrUsage.Minimum) || 0;
+    const pwrMax = Number(pwrUsage.Maximum) || 0;
+    const pwrGen = Number(std.ResourceNetwork?.Generation?.Power || std.PowerPlant?.Output) || 0;
+    const coolGen = Number(std.ResourceNetwork?.Generation?.Coolant || std.Cooler?.Rate) || 0;
+    const emMin = Number(std.Emission?.Em?.Minimum) || 0;
+    const emMax = Number(std.Emission?.Em?.Maximum) || 0;
+
+    const toTagArr = (v) => {
+      if (!v) return [];
+      if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
+      return String(v).split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+    };
+    const itemTags = toTagArr(std.Tags);
+    const itemReqTags = toTagArr(std.RequiredTags);
+    const rec = {
+      uuid,
+      className: it.className,
+      name: it.name,
+      type: tp,
+      subType: it.subType,
+      size: it.size,
+      grade: it.grade,
+      itemClass: std.DescriptionData?.Class || "",
+      itemType: std.DescriptionData?.["Item Type"] || "",
+      manufacturer: it.manufacturer,
+      pwrMin,
+      pwrMax,
+      pwrGen,
+      coolGen,
+      emMin,
+      emMax,
+      buyable: shops.length > 0,
+      minPrice,
+      shops
+    };
+    if (itemTags.length) rec.tags = itemTags;
+    if (itemReqTags.length) rec.reqTags = itemReqTags;
+    const bpUuid = (uuid && bpMaps.byOutputUuid.get(uuid)) || (clsKey && bpMaps.byOutputClass.get(clsKey)) || "";
+    if (bpUuid) {
+      rec.craftable = true;
+      rec.bpUuid = bpUuid;
+      const fySlug = fyBpSlugByRef.get(bpUuid.toLowerCase()) || fyBpSlugByName.get(String(it.name || "").trim().toLowerCase()) || "";
+      if (fySlug) rec.fyBpSlug = fySlug;
+    }
+    if (tp === "WeaponGun" && std.Weapon) {
+      const w = std.Weapon;
+      const a = std.Ammunition || {};
+      rec.weapon = {
+        burstDps: w.Damage?.Burst || 0,
+        sustainedDps: w.Damage?.Sustained || 0,
+        alpha: w.Damage?.AlphaTotal || 0,
+        rpm: w.RateOfFire || 0,
+        speed: a.Speed || 0,
+        range: w.EffectiveRange || 0,
+        dmgEnergy: w.Damage?.Dps?.Energy || 0,
+        dmgPhysical: w.Damage?.Dps?.Physical || 0,
+        dmgDistort: w.Damage?.Dps?.Distortion || 0
+      };
+    } else if (tp === "Shield" && std.Shield) {
+      rec.shield = {
+        hp: std.Shield.MaxShieldHealth || 0,
+        regen: std.Shield.MaxShieldRegen || 0,
+        dmgDelay: std.Shield.DamagedDelay || 0,
+        downDelay: std.Shield.DownedDelay || 0
+      };
+    } else if (tp === "QuantumDrive" && std.QuantumDrive) {
+      const q = std.QuantumDrive;
+      rec.quantum = {
+        speed: q.StandardJump?.DriveSpeed || q.StandardJump?.Speed || 0,
+        spool: q.StandardJump?.SpoolUpTime || 0,
+        cooldown: q.StandardJump?.CooldownTime || q.StandardJump?.Cooldown || 0,
+        fuelReq: q.QuantumFuelRequirement || q.FuelRequirement || 0,
+        jumpRange: q.JumpRange || 0
+      };
+    } else if (tp === "Missile" && std.Missile) {
+      const m = std.Missile;
+      rec.missile = {
+        signal: m.Targeting?.TrackingSignalType || "",
+        damage: m.DamageTotal || 0,
+        lockTime: m.Targeting?.LockTime || 0,
+        lockRange: m.Targeting?.LockRangeMax || 0,
+        speed: m.GCS?.LinearSpeed || 0
+      };
+    } else if (tp === "MissileLauncher" && std.MissileRack) {
+      rec.rack = std.MissileRack;
+    } else if (tp === "Radar" && std.Radar) {
+      rec.radar = std.Radar;
+    }
+    idxItems.push(rec);
+  }
+
+  const keepPortRe = /^(WeaponGun|Turret|MissileLauncher|Missile\.|Shield|PowerPlant|Cooler|QuantumDrive|Radar|LifeSupport|JumpDrive|WeaponMining|Salvage)/;
+  const skipPortRe = /Display|ControlPanel|WeaponController|ShieldController|MissileController|CoolerController/;
+  const normTags = (v) => {
+    if (!v) return [];
+    if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
+    return String(v).split(/[\s,]+/).map((x) => x.trim()).filter(Boolean);
+  };
+  const normCompat = (ct) => {
+    if (!Array.isArray(ct)) return [];
+    const out = [];
+    for (const c of ct) {
+      if (!c?.Type) continue;
+      const subs = Array.isArray(c.SubTypes) ? c.SubTypes : (c.SubTypes ? [c.SubTypes] : []);
+      if (subs.length) {
+        for (const sub of subs) out.push(`${c.Type}.${sub}`);
+      } else {
+        out.push(String(c.Type));
+      }
+    }
+    return out;
+  };
+  function filterPorts(nodes) {
+    const out = [];
+    for (const n of nodes || []) {
+      const tp = String(n.Type || "");
+      const keep = keepPortRe.test(tp);
+      const ch = n.Loadout?.length && !skipPortRe.test(tp) ? filterPorts(n.Loadout) : [];
+      if (keep) {
+        const o = {
+          port: n.HardpointName,
+          type: tp,
+          name: n.Name,
+          class: n.ClassName,
+          minSize: n.MinSize,
+          maxSize: n.MaxSize,
+          editable: n.Editable !== false,
+          editableChildren: n.EditableChildren !== false
+        };
+        const pt = normTags(n.PortTags);
+        const rt = normTags(n.RequiredTags);
+        const ct = normCompat(n.CompatibleTypes);
+        if (pt.length) o.portTags = pt;
+        if (rt.length) o.reqTags = rt;
+        if (ct.length) o.compatTypes = ct;
+        if (ch.length) o.children = ch;
+        out.push(o);
+      } else if (ch.length) {
+        out.push(...ch);
+      }
+    }
+    return out;
+  }
+
+  const cleanShips = [];
+  const stockShipsMap = new Map();
+  function collectStock(nodes, shipName) {
+    for (const n of nodes || []) {
+      if (n.class) {
+        const k = String(n.class).toLowerCase();
+        if (!stockShipsMap.has(k)) stockShipsMap.set(k, new Set());
+        stockShipsMap.get(k).add(shipName);
+      }
+      if (n.children?.length) collectStock(n.children, shipName);
+    }
+  }
+  for (const s of shipsRaw) {
+    if (!s.Name) continue;
+    const lp = filterPorts(s.Loadout);
+    if (!lp.length) continue;
+    collectStock(lp, s.Name);
+    const shipPortTags = normTags(s.PortTags);
+    const emMult = Number(s.Armor?.SignalMultipliers?.Electromagnetic) || 1;
+    const rawLifeEm = Number(s.Emission?.EmGroupsShields?.LifeSupportGenerator) || 0;
+    const lifeEm = rawLifeEm > 0 ? Math.round(rawLifeEm / emMult) : 0;
+    const shipRec = {
+      className: s.ClassName,
+      name: s.Name,
+      role: s.Role,
+      career: s.Career,
+      size: s.Size,
+      crew: s.Crew,
+      cargo: s.Cargo,
+      isVehicle: !!s.IsVehicle,
+      emMult,
+      lifeEm,
+      qtFuel: s.QuantumTravel?.FuelCapacity || 0,
+      shieldHp: s.ShieldHp || 0,
+      power: s.Power || null,
+      cooling: s.Cooling || null,
+      loadout: lp
+    };
+    if (shipPortTags.length) shipRec.portTags = shipPortTags;
+    cleanShips.push(shipRec);
+  }
+
+  for (const rec of idxItems) {
+    const ss = stockShipsMap.get(String(rec.className || "").toLowerCase());
+    if (ss && ss.size) {
+      rec.stockShips = [...ss].sort((a, b) => a.localeCompare(b));
+    }
+  }
+
+  const syncedAt = new Date().toISOString();
+  fs.writeFileSync(
+    path.join(OUT_DIR, "ships_loadout_catalog.json"),
+    JSON.stringify({ patch: "latest-LIVE", syncedAt, count: cleanShips.length, ships: cleanShips }),
+    "utf8"
+  );
+  fs.writeFileSync(
+    path.join(OUT_DIR, "ship_items_catalog.json"),
+    JSON.stringify({ patch: "latest-LIVE", syncedAt, shopSource: "FleetYards API v1", count: idxItems.length, items: idxItems }),
+    "utf8"
+  );
+  console.log(`Wrote ${cleanShips.length} ships & ${idxItems.length} ship items.`);
+}
+
+async function buildContractRewards() {
+  try {
+    console.log("Fetching scmdb.net game versions for contract rewards...");
+    const versions = await fetchJson("https://scmdb.net/data/game-versions.json");
+    const liveEntry = (versions || []).find((v) => /live/i.test(v.version || v.file || "")) || versions?.[0];
+    if (!liveEntry?.file) {
+      console.warn("scmdb.net game-versions.json had no valid entry.");
+      return;
+    }
+    const merged = await fetchJson(`https://scmdb.net/data/${liveEntry.file}`);
+    const all = [...(merged.contracts || []), ...(merged.legacyContracts || [])];
+    const exactAgg = new Map();
+    const tplAgg = new Map();
+
+    const normTitle = (s) => String(s || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    for (const c of all) {
+      const uec = Math.round(Number(c.rewardUEC) || 0);
+      if (uec <= 0) continue;
+      const raw = normTitle(c.title);
+      if (!raw) continue;
+      const key = raw.toLowerCase();
+      const type = String(c.missionType || "");
+      const targetMap = /\[[^\]]+\]/.test(raw) ? tplAgg : exactAgg;
+      if (!targetMap.has(key)) targetMap.set(key, { raw, vals: [], type });
+      targetMap.get(key).vals.push(uec);
+    }
+
+    const summarize = (vals) => {
+      const min = Math.min(...vals);
+      const max = Math.max(...vals);
+      const avg = Math.round(vals.reduce((a, b) => a + b, 0) / vals.length);
+      return { min, max, avg, n: vals.length };
+    };
+
+    const exact = {};
+    for (const [k, obj] of [...exactAgg.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      exact[k] = { ...summarize(obj.vals), type: obj.type };
+    }
+
+    const templates = [];
+    for (const [, obj] of [...tplAgg.entries()].sort((a, b) => a[0].localeCompare(b[0]))) {
+      const parts = obj.raw.split(/(\[[^\]]+\])/);
+      const pattern = "^" + parts.map((p) => (/^\[[^\]]+\]$/.test(p) ? ".+?" : escapeRe(p))).join("") + "$";
+      templates.push({ raw: obj.raw, pattern, ...summarize(obj.vals), type: obj.type });
+    }
+
+    const payload = {
+      version: merged.version || liveEntry.version || "latest",
+      fetchedUtc: new Date().toISOString(),
+      sourceName: "scmdb.net",
+      exactCount: Object.keys(exact).length,
+      templateCount: templates.length,
+      exact,
+      templates
+    };
+    fs.writeFileSync(path.join(OUT_DIR, "contracts_rewards_catalog.json"), JSON.stringify(payload), "utf8");
+    console.log(`Wrote contracts_rewards_catalog.json: exact=${payload.exactCount}, templates=${payload.templateCount} (${payload.version})`);
+  } catch (err) {
+    console.warn("Skipping contracts_rewards_catalog.json:", err.message);
+  }
+}
+
+const bpMaps = await buildBlueprints();
 await buildItems();
+await buildShipLoadoutCatalogs(bpMaps);
+await buildContractRewards();
 
 const buildInfo = {
   builtUtc: new Date().toISOString(),
