@@ -80,6 +80,10 @@
               <h2 class="panel-title">配裝槽位總覽（點擊任意列手動微調）</h2>
               <div class="meta-sub">左側藍條表示已變更；雙冷卻器艦船可直接拆空多餘冷卻器</div>
             </div>
+            <label class="toggle-label" title="自動合併同類型、同尺寸且裝備相同組件的槽位；若裝備不同會自動展開">
+              <input id="toggle-collapse-slots" type="checkbox" checked />
+              <span>合併相同槽位</span>
+            </label>
           </div>
           <div class="table-wrap">
             <table class="data-table">
@@ -159,6 +163,16 @@
               <div class="pwr-mini-label">預估 EM / Aim</div>
               <div class="pwr-mini-val" id="pwr-em-val">--</div>
             </div>
+          </div>
+          <div id="pwr-wpn-eff-box" class="erkul-eff-panel hidden">
+            <div class="erkul-eff-head">
+              <span class="erkul-eff-label">能量武器電容效率</span>
+              <span id="pwr-wpn-eff-text" class="erkul-eff-val">100% efficiency</span>
+            </div>
+            <div class="erkul-eff-track">
+              <div id="pwr-wpn-eff-fill" class="erkul-eff-fill is-high" style="width:100%;"></div>
+            </div>
+            <div id="pwr-wpn-eff-sub" class="erkul-eff-sub"></div>
           </div>
           <div id="pwr-verdict-box" class="meta-sub" style="margin-top:10px;"></div>
         </section>
@@ -360,6 +374,12 @@
             <span>套用到同類槽位</span>
           </label>
         </div>
+        <div id="swap-wpn-dmg-bar" class="wpn-dmg-filter-bar hidden" role="group" aria-label="武器傷害類型篩選">
+          <button type="button" class="wpn-dmg-btn active" data-dmg="all">全部傷害</button>
+          <button type="button" class="wpn-dmg-btn is-energy" data-dmg="energy">能量 Energy</button>
+          <button type="button" class="wpn-dmg-btn is-ballistic" data-dmg="ballistic">實彈 Ballistic</button>
+          <button type="button" class="wpn-dmg-btn is-distortion" data-dmg="distortion">干擾 Distortion</button>
+        </div>
         <div class="table-wrap" style="max-height:60vh;">
           <table class="data-table">
             <thead id="swap-thead"></thead>
@@ -403,12 +423,19 @@
           <div class="rule-field">
             <label>主武器策略</label>
             <select id="rf-weapon" class="select-input">
-              <option value="energy_alpha_dps">能量 Alpha 與 DPS 平衡（偏向高單發 Alpha）</option>
-              <option value="ballistic_alpha_dps">實彈 Alpha 與 DPS 平衡（偏向高單發 Alpha）</option>
-              <option value="energy_dps">最高持續 DPS（能量優先）</option>
-              <option value="high_vel">最高彈速能量連發（CF / 纏鬥）</option>
-              <option value="ballistic">實彈最高 DPS</option>
+              <option value="energy_hybrid_95">全能量優先（效率 &lt; 95% 混搭實彈，大槽優先兩兩一組）</option>
+              <option value="all_energy">強制全能量（不論效率）</option>
+              <option value="all_ballistic">全實彈</option>
               <option value="keep_stock">保留原廠武器</option>
+            </select>
+          </div>
+          <div class="rule-field">
+            <label>主武器類型偏好</label>
+            <select id="rf-weapon-type" class="select-input">
+              <option value="any">不限（Cannon / Repeater / Gatling，預設避開蓄力）</option>
+              <option value="cannon">加農砲（Cannon）</option>
+              <option value="rapid">連發／格林機砲（Repeater / Gatling）</option>
+              <option value="charged">蓄力武器（Charged / Mass Driver）</option>
             </select>
           </div>
           <div class="rule-field">

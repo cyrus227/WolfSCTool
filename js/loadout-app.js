@@ -6,7 +6,7 @@ import {
 } from "./loadout-rules.js";
 import {
   buildItemMaps, extractShipSlots, getCandidatesForSlot,
-  autoBuildShip, simulatePower, computeHeadlineStats, computeShoppingRoute
+  autoBuildShip, simulatePower, computeWeaponCapStats, computeHeadlineStats, computeShoppingRoute
 } from "./loadout-engine.js";
 import { startVersionWatcher } from "./version-check.js";
 
@@ -52,11 +52,14 @@ const state = {
   slots: [],
   powerMode: "scm",
   buildMode: "auto", // auto | stock | custom
+  collapseSameSlots: true,
   manualPips: null,
   swapSlotId: null,
   swapIsMissile: false,
   swapSort: { key: null, dir: "desc" },
+  swapDmgFilter: "all", // all | energy | ballistic | distortion
   lastRoute: { hubs: [], lines: [], totalCost: 0, lootItems: [] },
+  lastWpnEfficiency: 1,
   cart: loadCart(),
   cartGroupBy: "hub", // hub | ship
   savedLoadouts: loadSavedLoadouts(),
@@ -118,6 +121,24 @@ function craftWrenchHtml(item) {
   return `<a class="craft-wrench" href="${url}" target="_blank" rel="noopener noreferrer" title="可製作（有藍圖）— 點擊前往 FleetYards 藍圖頁">🔧</a>`;
 }
 
+function weaponDmgIconHtml(item) {
+  if (!item || item.type !== "WeaponGun" || !item.weapon) return "";
+  const w = item.weapon;
+  const e = Number(w.dmgEnergy) || 0;
+  const p = Number(w.dmgPhysical) || 0;
+  const d = Number(w.dmgDistort) || 0;
+  if (d > 0 && d >= e && d >= p) {
+    return `<span class="wpn-dmg-icon wpn-dmg-distortion" title="干擾武器 (Distortion)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 8h2.5l2-4.5 2.5 9 2-4.5H14.5"/></svg></span>`;
+  }
+  if (p > 0 && p >= e) {
+    return `<span class="wpn-dmg-icon wpn-dmg-ballistic" title="實彈武器 (Ballistic)"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5C6.3 3.4 5.5 5.4 5.5 7.5V12h5V7.5c0-2.1-.8-4.1-2.5-6zM5.5 13h5v1.5h-5V13z"/></svg></span>`;
+  }
+  if (e > 0) {
+    return `<span class="wpn-dmg-icon wpn-dmg-energy" title="能量武器 (Energy)"><svg viewBox="0 0 16 16" fill="currentColor"><path d="M9.4 1.5L3.5 9h4l-.9 5.5L12.5 7h-4l.9-5.5z"/></svg></span>`;
+  }
+  return "";
+}
+
 function cstoneMiniHtml(item) {
   const url = getCstoneUrl(item);
   if (!url) return "";
@@ -137,10 +158,17 @@ function renderExpandedBadgesHtml(item) {
   return `<div class="src-badge-group">${badges.map((b) => `<span class="src-badge src-${b.kind}" title="${escapeAttr(b.label)}">${b.short}</span>`).join("")}</div>`;
 }
 
+function chargeUpBadgeHtml(item) {
+  if (!item?.weapon?.chargeUp) return "";
+  return `<span class="charge-pill" title="需蓄力才能擊發（Charge-Up / Mass Driver）">蓄力</span>`;
+}
+
 function summarizeRule(r) {
   const prioStr = (r.powerPriority || []).map((k) => PRIORITY_LABELS[k].split(" ")[0]).join(" → ");
+  const wpnTypeMap = { cannon: "僅 Cannon", rapid: "僅 Repeater/Gatling", charged: "僅蓄力武器" };
   const flags = [
     formatSourcesSummary(r.allowedSources),
+    wpnTypeMap[r.weaponTypePref] || null,
     r.largestMissileRack ? "最大飛彈架" : null,
     r.emMissilesS1S3 ? "S1-S3 EM 飛彈" : null,
     r.keepStockPP ? "發電夠用留原廠" : null,
@@ -254,13 +282,20 @@ function formatSlotStats(s) {
   const it = s.item;
   if (!it) return "--";
   if (s.category === "WeaponGun" && it.weapon) {
-    return `${fmtNum(Math.round(it.weapon.burstDps))} / ${fmtNum(Math.round(it.weapon.sustainedDps))} DPS · Alpha ${fmtNum(Math.round(it.weapon.alpha || 0))} · ${fmtNum(Math.round(it.weapon.speed))} m/s`;
+    const cs = computeWeaponCapStats(it, state.lastWpnEfficiency);
+    const sust = Math.round(cs ? cs.sustainedDps : (it.weapon.sustainedDps || 0));
+    const baseLine = `${fmtNum(Math.round(it.weapon.burstDps))} / ${fmtNum(sust)} DPS · Alpha ${fmtNum(Math.round(it.weapon.alpha || 0))} · ${fmtNum(Math.round(it.weapon.speed))} m/s`;
+    if (cs && cs.isEnergyCap) {
+      const cls = cs.effPct >= 95 ? "is-high" : (cs.effPct < 50 ? "is-low" : "");
+      const timing = cs.effPct > 0
+        ? `${cs.fireSec}s fire · ${cs.rechargeSec}s recharge · ${cs.ammo} ammo`
+        : "武器已斷電（0 格）";
+      return `${baseLine}<div class="wpn-eff-wrap" title="能量武器電容效率（依 Power Management 武器電力格數即時計算）"><div class="wpn-eff-row"><div class="wpn-eff-track"><div class="wpn-eff-fill ${cls}" style="width:${cs.effPct}%;"></div></div><span class="wpn-eff-txt">${cs.effPct}% efficiency</span></div><div class="wpn-eff-timing">${timing}</div></div>`;
+    }
+    return baseLine;
   }
   if (s.category === "MissileLauncher") {
-    const m = s.missileItem;
-    const dmg = m?.missile ? fmtNum(m.missile.damage * (s.missileCount || 1)) : 0;
-    const sig = m?.missile?.signal ? m.missile.signal.slice(0, 2).toUpperCase() : "";
-    return `${s.missileCount}×S${s.missileSize} ${m ? m.name : "--"} (${sig} ${dmg} dmg)`;
+    return `可掛載 ${s.missileCount || 1}× S${s.missileSize || 1} 飛彈`;
   }
   if (s.category === "Shield" && it.shield) {
     return `${fmtNum(Math.round(it.shield.hp))} HP · ${fmtNum(Math.round(it.shield.regen))}/s · ${it.pwrMax}p`;
@@ -311,8 +346,38 @@ function renderSlots() {
       a.origIdx - b.origIdx
     );
 
+  const baseSlotLabel = (s) => String(s.label || "").replace(/\s*#\d+$/, "");
+  const collapseKey = (s, rank) => {
+    const itemKey = s.removed ? "__REMOVED__" : (s.item?.className || "__NONE__");
+    const mKey = s.category === "MissileLauncher"
+      ? `|${s.missileItem?.className || "__NONE__"}|${s.missileCount || 0}|${s.missileSize || 0}|${s.missileEditable !== false}`
+      : "";
+    return `${s.category}|${rank.isTurret}|${s.size}|${!!s.editable}|${itemKey}${mKey}`;
+  };
+
+  // Build display entries (either collapsed groups of identical slots or 1-to-1 slots)
+  const displayEntries = [];
+  if (state.collapseSameSlots) {
+    const byKey = new Map();
+    for (const entry of orderedSlots) {
+      const k = collapseKey(entry.s, entry.rank);
+      if (byKey.has(k)) {
+        byKey.get(k).slots.push(entry.s);
+      } else {
+        const rec = { s: entry.s, rank: entry.rank, slots: [entry.s] };
+        byKey.set(k, rec);
+        displayEntries.push(rec);
+      }
+    }
+  } else {
+    for (const entry of orderedSlots) {
+      displayEntries.push({ s: entry.s, rank: entry.rank, slots: [entry.s] });
+    }
+  }
+
   let lastGroup = null;
-  for (const { s, rank } of orderedSlots) {
+  for (const { s, rank, slots: groupSlots } of displayEntries) {
+    const cnt = groupSlots.length;
     if (rank.group !== lastGroup) {
       lastGroup = rank.group;
       const gTr = document.createElement("tr");
@@ -320,39 +385,40 @@ function renderSlots() {
       gTr.innerHTML = `<td colspan="5">${rank.groupLabel}</td>`;
       tbody.appendChild(gTr);
     }
-    const changed = s.removed || (s.item?.className !== s.stockItem?.className) || (s.category === "MissileLauncher" && s.missileItem?.className !== s.stockMissile?.className);
+    const rackChanged = groupSlots.some((x) => x.removed || (x.item?.className !== x.stockItem?.className));
+    const missileChanged = s.category === "MissileLauncher" && groupSlots.some((x) => x.missileItem?.className !== x.stockMissile?.className);
+    const changed = rackChanged;
     const tr = document.createElement("tr");
     const canSwapMain = !!s.editable;
     const canSwapMissile = s.category === "MissileLauncher" && s.missileEditable !== false;
-    const isLockedSlot = !canSwapMain && !canSwapMissile;
+    const isLockedSlot = !canSwapMain;
     tr.className = `slot-row ${changed ? "is-changed" : ""} ${s.removed ? "is-removed" : ""} ${isLockedSlot ? "is-locked" : ""}`;
     const src = s.removed ? { label: "已移除", kind: "muted", title: "" } : getItemSourceTag(s.item);
     const nameHtml = s.removed
       ? `<em>（空槽 — 已移除原廠 ${s.stockItem?.name || ""}）</em>`
-      : `${craftWrenchHtml(s.item)}<strong>${s.item?.name || "--"}</strong> <span class="meta-sub">[S${s.size}${s.item?.itemClass ? " " + s.item.itemClass : ""}]</span>`;
+      : `${weaponDmgIconHtml(s.item)}${craftWrenchHtml(s.item)}<strong>${s.item?.name || "--"}</strong>${chargeUpBadgeHtml(s.item)} <span class="meta-sub">[S${s.size}${s.item?.itemClass ? " " + s.item.itemClass : ""}]</span>`;
 
     let actionHtml = canSwapMain
       ? `<button class="btn btn-secondary btn-sm" data-act="swap">更換</button>`
       : `<span class="pill pill-muted" title="此槽位在遊戲中為原廠鎖定（Editable: false），無法更換">🔒 原廠鎖定</span>`;
-    if (s.category === "MissileLauncher") {
-      if (canSwapMain || canSwapMissile) {
-        actionHtml = `${canSwapMain ? `<button class="btn btn-secondary btn-sm" data-act="swap">架</button> ` : ""}${canSwapMissile ? `<button class="btn btn-secondary btn-sm" data-act="missile">彈</button>` : ""}`;
-      }
-    } else if (s.category === "Cooler" && coolerCount >= 2 && canSwapMain) {
+    if (s.category === "Cooler" && coolerCount >= 2 && canSwapMain) {
       actionHtml = s.removed
         ? `<button class="btn btn-secondary btn-sm" data-act="restore">裝回</button>`
-        : `<button class="btn btn-secondary btn-sm" data-act="swap">換</button> <button class="btn btn-secondary btn-sm" data-act="remove">拆</button>`;
+        : `<button class="btn btn-secondary btn-sm" data-act="swap">換</button> <button class="btn btn-secondary btn-sm" data-act="remove" title="${cnt > 1 ? "拆除 1 顆冷卻器並展開" : "拆除冷卻器"}">拆</button>`;
     }
 
     if (changed && !isLockedSlot) {
-      const stockTitle = s.category === "MissileLauncher"
-        ? `還原為原廠：${s.stockItem?.name || "--"}${s.stockMissile ? ` + ${s.stockMissile.name}` : ""}`
-        : `還原為原廠：${s.stockItem?.name || "--"}`;
+      const stockTitle = `還原為原廠：${s.stockItem?.name || "--"}`;
       actionHtml += ` <button class="btn btn-secondary btn-sm" data-act="stock" title="${escapeAttr(stockTitle)}">↺ 原廠</button>`;
     }
 
+    const slotLabelHtml = cnt > 1
+      ? `${baseSlotLabel(s)}<span class="slot-qty-badge">×${cnt}</span>`
+      : s.label;
+    const portTitle = groupSlots.map((x) => x.port).filter(Boolean).join(", ");
+
     tr.innerHTML = `
-      <td>${s.label}</td>
+      <td title="${escapeAttr(portTitle)}" style="white-space:nowrap;"><span class="slot-size-badge">S${s.size}</span>${slotLabelHtml}</td>
       <td>${nameHtml}</td>
       <td><span class="src-badge src-${src.kind}" title="${escapeAttr(src.title)}">${src.label}</span></td>
       <td class="meta-sub" style="color:var(--text);">${formatSlotStats(s)}</td>
@@ -364,13 +430,17 @@ function renderSlots() {
       const btn = e.target.closest("button");
       const act = btn?.dataset?.act || "swap";
       if (act === "stock") {
-        s.removed = false;
-        s.item = s.stockItem;
-        if (s.category === "MissileLauncher") {
-          s.missileItem = s.stockMissile;
-          const m = String(s.stockItem?.name || "").match(/MSD-(\d)(\d)(\d)/i);
-          if (m) { s.missileCount = Number(m[2]); s.missileSize = Number(m[3]); }
-          else if (s.stockMissile?.size) { s.missileSize = Number(s.stockMissile.size); }
+        for (const gs of groupSlots) {
+          gs.removed = false;
+          gs.item = gs.stockItem;
+          if (gs.category === "MissileLauncher") {
+            const m = String(gs.stockItem?.name || "").match(/MSD-(\d)(\d)(\d)/i);
+            if (m) { gs.missileCount = Number(m[2]); gs.missileSize = Number(m[3]); }
+            else if (gs.stockMissile?.size) { gs.missileSize = Number(gs.stockMissile.size); }
+            if (gs.missileItem && Number(gs.missileItem.size) !== Number(gs.missileSize)) {
+              gs.missileItem = gs.stockMissile;
+            }
+          }
         }
         state.buildMode = "custom";
         state.manualPips = null;
@@ -379,26 +449,71 @@ function renderSlots() {
         return;
       }
       if (act === "remove") {
-        s.removed = true;
+        // If collapsed cooler pair, remove the last one so it auto un-collapses cleanly
+        const target = groupSlots[groupSlots.length - 1];
+        target.removed = true;
         state.buildMode = "custom";
         state.manualPips = null;
         renderAll();
         syncUrlHash();
       } else if (act === "restore") {
-        s.removed = false;
+        for (const gs of groupSlots) gs.removed = false;
         state.buildMode = "custom";
         state.manualPips = null;
         renderAll();
         syncUrlHash();
-      } else if (act === "missile" && canSwapMissile) {
-        openSwapModal(s, true);
       } else if (canSwapMain) {
         openSwapModal(s, false);
-      } else if (canSwapMissile) {
-        openSwapModal(s, true);
       }
     };
     tbody.appendChild(tr);
+
+    // Indented child row for Missiles under each MissileLauncher (or collapsed rack group)
+    if (s.category === "MissileLauncher") {
+      const m = s.missileItem;
+      const totalMissiles = (s.missileCount || 1) * cnt;
+      const mTr = document.createElement("tr");
+      mTr.className = `slot-row slot-child-row ${missileChanged ? "is-changed" : ""} ${!canSwapMissile ? "is-locked" : ""}`;
+      const mSrc = getItemSourceTag(m);
+      const mDmgTotal = m?.missile ? fmtNum(Math.round(m.missile.damage * totalMissiles)) : "0";
+      const mSig = m?.missile?.signal ? m.missile.signal.slice(0, 2).toUpperCase() : "--";
+      const mLock = m?.missile?.lockTime ? `${Number(m.missile.lockTime).toFixed(1)}s` : "--";
+      const mStats = m?.missile
+        ? `${mSig} · 總傷 ${mDmgTotal} dmg (${totalMissiles}×${fmtNum(Math.round(m.missile.damage))}) · 鎖定 ${mLock}`
+        : "--";
+      let mAct = canSwapMissile
+        ? `<button class="btn btn-secondary btn-sm" data-act="missile">更換</button>`
+        : `<span class="pill pill-muted">🔒 原廠鎖定</span>`;
+      if (missileChanged && canSwapMissile && s.stockMissile && Number(s.stockMissile.size) === Number(s.missileSize)) {
+        mAct += ` <button class="btn btn-secondary btn-sm" data-act="missile-stock" title="${escapeAttr(`還原為原廠飛彈：${s.stockMissile.name}`)}">↺ 原廠</button>`;
+      }
+      const mLabelHtml = cnt > 1
+        ? `飛彈 ×${totalMissiles} <span class="meta-sub">(${cnt}架×${s.missileCount || 1})</span>`
+        : `飛彈 ×${totalMissiles}`;
+      mTr.innerHTML = `
+        <td style="white-space:nowrap;"><span class="slot-child-arrow">↳</span><span class="slot-size-badge">S${s.missileSize || 1}</span>${mLabelHtml}</td>
+        <td>${craftWrenchHtml(m)}<strong>${m?.name || "--"}</strong></td>
+        <td><span class="src-badge src-${mSrc.kind}" title="${escapeAttr(mSrc.title)}">${mSrc.label}</span></td>
+        <td class="meta-sub" style="color:var(--text);">${mStats}</td>
+        <td style="white-space:nowrap;">${mAct}</td>
+      `;
+      mTr.onclick = (e) => {
+        if (e.target.closest("a")) return;
+        const btn = e.target.closest("button");
+        const act = btn?.dataset?.act || "missile";
+        if (act === "missile-stock") {
+          for (const gs of groupSlots) {
+            if (gs.stockMissile) gs.missileItem = gs.stockMissile;
+          }
+          state.buildMode = "custom";
+          renderAll();
+          syncUrlHash();
+        } else if (canSwapMissile) {
+          openSwapModal(s, true);
+        }
+      };
+      tbody.appendChild(mTr);
+    }
   }
 }
 
@@ -415,6 +530,7 @@ function renderEmptyShipState() {
   $("pwr-total-val").textContent = "-- / --";
   $("pwr-cool-val").textContent = "--%";
   $("pwr-em-val").textContent = "--";
+  if ($("pwr-wpn-eff-box")) $("pwr-wpn-eff-box").classList.add("hidden");
   $("pwr-verdict-box").textContent = "";
 }
 
@@ -424,13 +540,17 @@ function renderPowerAndKpis() {
     return;
   }
   const rule = getActiveRule();
-  const stats = computeHeadlineStats(state.ship, state.slots);
+  const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
+  const effChanged = Math.abs((state.lastWpnEfficiency ?? 1) - sim.wpnEfficiency) > 0.001;
+  state.lastWpnEfficiency = sim.wpnEfficiency;
+  const stats = computeHeadlineStats(state.ship, state.slots, sim.wpnEfficiency);
   const route = computeShoppingRoute(state.slots, rule.routeStrategy);
 
   $("kpi-dps-burst").textContent = fmtNum(stats.burstDps);
   $("kpi-dps-sust").textContent = fmtNum(stats.sustainedDps);
+  const effTag = stats.hasEnergyCap ? ` · 效率 ${stats.wpnEffPct}%` : "";
   $("kpi-dps-vel").textContent = stats.vels.length
-    ? `Σ Alpha ${fmtNum(stats.alpha)} · 彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（一致）" : ""}`
+    ? `Σ Alpha ${fmtNum(stats.alpha)}${effTag} · 彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（一致）" : ""}`
     : "無主武器";
   $("kpi-shd-hp").textContent = fmtNum(stats.shieldHp);
   $("kpi-shd-regen").textContent = `${fmtNum(stats.shieldRegen)} hp/s 回充`;
@@ -513,8 +633,8 @@ function renderPowerAndKpis() {
     $("lo-loot-box").textContent = "";
   }
 
-  // Power simulation
-  const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
+  // Power simulation (sim already computed above for live weapon efficiency)
+  if (effChanged) renderSlots();
   document.querySelectorAll("#pwr-mode-tabs .mode-tab").forEach((b) => {
     b.classList.toggle("active", b.dataset.mode === state.powerMode);
   });
@@ -598,6 +718,26 @@ function renderPowerAndKpis() {
   $("pwr-cool-val").style.color = sim.coolingPct < 90 ? "var(--amber)" : "var(--green)";
   $("pwr-em-val").textContent = `${fmtNum(sim.estEm)} / ${fmtNum(sim.aimAssist)}m`;
 
+  // Erkul-style Energy Weapon Efficiency Bar
+  const effBox = $("pwr-wpn-eff-box");
+  if (effBox) {
+    if (stats.hasEnergyCap) {
+      const pct = stats.wpnEffPct;
+      const cls = pct >= 95 ? "is-high" : (pct < 50 ? "is-low" : "");
+      const wpnNeed = state.slots
+        .filter((s) => !s.removed && s.category === "WeaponGun" && s.item)
+        .reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0);
+      effBox.classList.remove("hidden");
+      $("pwr-wpn-eff-text").textContent = `${pct}% efficiency`;
+      const fill = $("pwr-wpn-eff-fill");
+      fill.className = `erkul-eff-fill ${cls}`;
+      fill.style.width = `${pct}%`;
+      $("pwr-wpn-eff-sub").textContent = `武器電力：${sim.pips.weapons} / ${wpnNeed.toFixed(1)} 格需求${pct < 95 ? "（低於 95%，可混搭實彈或提升 WPN 格數）" : "（滿載效率）"}`;
+    } else {
+      effBox.classList.add("hidden");
+    }
+  }
+
   const msgs = [];
   if (sim.spare < 0) msgs.push(`⚠️ 超出總發電量 ${Math.abs(sim.spare)} 格，請調降格數或升級發電廠。`);
   else if (sim.coreDeficit > 0) msgs.push(`⚠️ 核心系統（護盾/武器/冷卻）尚缺 ${sim.coreDeficit} 格電。`);
@@ -607,8 +747,8 @@ function renderPowerAndKpis() {
 
 function renderAll() {
   renderBuildSwitch();
-  renderSlots();
   renderPowerAndKpis();
+  renderSlots();
 }
 
 // Erkul Bookmarklet Export (100% pure static)
@@ -1321,9 +1461,39 @@ function getSwapStatColumns(cat) {
   return { defaultSort: { key: "grade", dir: "asc" }, cols: [] };
 }
 
+function getWeaponSwapGroup(it) {
+  if (it?.weapon?.chargeUp || /mass driver|tachyon/i.test(`${it?.itemType || ""} ${it?.name || ""}`)) {
+    return { key: "charged", label: "蓄力武器（Charged / Mass Driver）", order: 3 };
+  }
+  const desc = `${it?.itemType || ""} ${it?.name || ""}`;
+  if (/scattergun/i.test(desc)) {
+    return { key: "scatter", label: "散彈／其他（Scattergun / Other）", order: 4 };
+  }
+  if (/cannon/i.test(desc)) {
+    return { key: "cannon", label: "加農砲（Cannon）", order: 1 };
+  }
+  if (/repeater|gatling/i.test(desc)) {
+    return { key: "rapid", label: "連發／格林機砲（Repeater / Gatling）", order: 2 };
+  }
+  return { key: "other", label: "散彈／其他（Scattergun / Other）", order: 4 };
+}
+
+function getWeaponDmgCategory(it) {
+  const w = it?.weapon;
+  if (!w) return "other";
+  const e = Number(w.dmgEnergy) || 0;
+  const p = Number(w.dmgPhysical) || 0;
+  const d = Number(w.dmgDistort) || 0;
+  if (d > 0 && d >= e && d >= p) return "distortion";
+  if (p > 0 && p >= e) return "ballistic";
+  if (e > 0) return "energy";
+  return "other";
+}
+
 function openSwapModal(slot, isMissile) {
   state.swapSlotId = slot.id;
   state.swapIsMissile = isMissile;
+  state.swapDmgFilter = "all";
   const cat = isMissile ? "Missile" : slot.category;
   const sz = isMissile ? slot.missileSize : slot.size;
   state.swapSort = { ...getSwapStatColumns(cat).defaultSort };
@@ -1332,6 +1502,13 @@ function openSwapModal(slot, isMissile) {
     : `更換 ${slot.label}（S${sz} ${cat}）`;
   $("swap-search").value = "";
   $("swap-source-filter").value = "rule";
+  const dmgBar = $("swap-wpn-dmg-bar");
+  if (dmgBar) {
+    dmgBar.classList.toggle("hidden", cat !== "WeaponGun");
+    dmgBar.querySelectorAll(".wpn-dmg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dmg === "all");
+    });
+  }
   const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
   $("btn-swap-remove").classList.toggle("hidden", !(slot.category === "Cooler" && coolerCount >= 2));
   renderSwapList();
@@ -1380,11 +1557,14 @@ function renderSwapList() {
   });
 
   let cands = getCandidatesForSlot(cat, sz, state.itemMaps, allowedFilter, slot, state.ship, state.swapIsMissile);
+  if (cat === "WeaponGun" && state.swapDmgFilter && state.swapDmgFilter !== "all") {
+    cands = cands.filter((c) => getWeaponDmgCategory(c) === state.swapDmgFilter);
+  }
   if (q) cands = cands.filter((c) => c.name.toLowerCase().includes(q) || (c.itemClass || "").toLowerCase().includes(q));
 
   const sortCol = allCols.find((c) => c.key === sk) || allCols[0];
   const mul = sd === "asc" ? 1 : -1;
-  cands.sort((a, b) => {
+  const cmpItems = (a, b) => {
     const va = sortCol.val(a);
     const vb = sortCol.val(b);
     let cmp = sortCol.isText
@@ -1392,12 +1572,30 @@ function renderSwapList() {
       : (Number(va) || 0) - (Number(vb) || 0);
     if (cmp !== 0) return cmp * mul;
     return (a.name || "").localeCompare(b.name || "");
-  });
+  };
+
+  if (cat === "WeaponGun") {
+    cands.sort((a, b) => getWeaponSwapGroup(a).order - getWeaponSwapGroup(b).order || cmpItems(a, b));
+  } else {
+    cands.sort(cmpItems);
+  }
 
   const currentEquippedClass = state.swapIsMissile ? slot.missileItem?.className : (!slot.removed ? slot.item?.className : null);
   const tbody = $("swap-tbody");
   tbody.innerHTML = "";
+  const colSpan = allCols.length;
+  let lastWpnGroup = null;
   for (const it of cands) {
+    if (cat === "WeaponGun") {
+      const grp = getWeaponSwapGroup(it);
+      if (grp.key !== lastWpnGroup) {
+        lastWpnGroup = grp.key;
+        const gTr = document.createElement("tr");
+        gTr.className = "slot-group-row";
+        gTr.innerHTML = `<td colspan="${colSpan}">${grp.label}</td>`;
+        tbody.appendChild(gTr);
+      }
+    }
     const isEquipped = !!(currentEquippedClass && it.className === currentEquippedClass);
     const tr = document.createElement("tr");
     tr.className = `slot-row ${isEquipped ? "is-equipped" : ""}`;
@@ -1408,7 +1606,7 @@ function renderSwapList() {
 
     tr.innerHTML = `
       <td>
-        <div>${craftWrenchHtml(it)}<strong>${it.name}</strong>${isEquipped ? `<span class="equipped-pill">目前裝備</span>` : ""}${cstoneMiniHtml(it)}</div>
+        <div>${weaponDmgIconHtml(it)}${craftWrenchHtml(it)}<strong>${it.name}</strong>${chargeUpBadgeHtml(it)}${isEquipped ? `<span class="equipped-pill">目前裝備</span>` : ""}${cstoneMiniHtml(it)}</div>
         ${!it.buyable ? stockShipsHintHtml(it, 4) : ""}
       </td>
       <td class="meta-sub" style="white-space:nowrap;">G${it.grade} ${it.itemClass || ""}</td>
@@ -1500,6 +1698,7 @@ function openRuleModal(createNew = false) {
   $("rf-name").value = r.name;
   renderSourcesChecklist(r.allowedSources);
   $("rf-weapon").value = r.weaponStrategy;
+  $("rf-weapon-type").value = r.weaponTypePref || "any";
   $("rf-shield").value = r.shieldStrategy;
   $("rf-qt").value = r.qtStrategy;
   $("rf-radar").value = r.radarStrategy;
@@ -1527,6 +1726,7 @@ function saveRuleFromModal() {
   r.allowedSources = checkedSources.length ? checkedSources : ["shop"];
   delete r.sourceMode;
   r.weaponStrategy = $("rf-weapon").value;
+  r.weaponTypePref = $("rf-weapon-type").value || "any";
   r.shieldStrategy = $("rf-shield").value;
   r.qtStrategy = $("rf-qt").value;
   r.radarStrategy = $("rf-radar").value;
@@ -1626,7 +1826,9 @@ async function init() {
       fetch("./catalogs/ships_loadout_catalog.json").then((r) => r.json()),
       fetch("./catalogs/ship_items_catalog.json").then((r) => r.json())
     ]);
-    state.ships = (shipCat.ships || []).sort((a, b) => a.name.localeCompare(b.name));
+    state.ships = (shipCat.ships || [])
+      .filter((s) => !/wikelo/i.test(s.name || "") && !/_Collector_/i.test(s.className || ""))
+      .sort((a, b) => a.name.localeCompare(b.name));
     state.itemMaps = buildItemMaps(itemCat.items || []);
     state.patch = shipCat.patch || "LIVE";
     $("lo-patch-pill").textContent = `DATA ${state.patch}`;
@@ -1643,6 +1845,14 @@ async function init() {
 
     $("btn-auto-build").onclick = applyAutoBuild;
     $("btn-reset-stock").onclick = resetStock;
+    const chkCollapse = $("toggle-collapse-slots");
+    if (chkCollapse) {
+      chkCollapse.checked = state.collapseSameSlots;
+      chkCollapse.onchange = () => {
+        state.collapseSameSlots = chkCollapse.checked;
+        renderSlots();
+      };
+    }
     $("btn-open-rules").onclick = () => openRuleModal(false);
     $("btn-close-rule").onclick = () => $("rule-modal-backdrop").classList.add("hidden");
     $("btn-src-shop-only").onclick = () => renderSourcesChecklist(["shop"]);
@@ -1695,6 +1905,15 @@ async function init() {
     $("btn-close-swap").onclick = () => $("swap-modal-backdrop").classList.add("hidden");
     $("swap-search").oninput = renderSwapList;
     $("swap-source-filter").onchange = renderSwapList;
+    document.querySelectorAll("#swap-wpn-dmg-bar .wpn-dmg-btn").forEach((b) => {
+      b.onclick = () => {
+        state.swapDmgFilter = b.dataset.dmg || "all";
+        document.querySelectorAll("#swap-wpn-dmg-bar .wpn-dmg-btn").forEach((x) => {
+          x.classList.toggle("active", x.dataset.dmg === state.swapDmgFilter);
+        });
+        renderSwapList();
+      };
+    });
     $("btn-swap-stock").onclick = () => {
       const s = state.slots.find((x) => x.id === state.swapSlotId);
       if (!s) return;

@@ -223,6 +223,10 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
     if (tp === "WeaponGun" && std.Weapon) {
       const w = std.Weapon;
       const a = std.Ammunition || {};
+      const cap = w.Capacitor || {};
+      const cons = w.Consumption || {};
+      const modes = Array.isArray(w.Modes) ? w.Modes : (w.Modes ? [w.Modes] : []);
+      const chargeMode = modes.find((m) => String(m?.FireType || "").toLowerCase() === "charged" || m?.Charge);
       rec.weapon = {
         burstDps: w.Damage?.Burst || 0,
         sustainedDps: w.Damage?.Sustained || 0,
@@ -232,7 +236,11 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
         range: w.EffectiveRange || 0,
         dmgEnergy: w.Damage?.Dps?.Energy || 0,
         dmgPhysical: w.Damage?.Dps?.Physical || 0,
-        dmgDistort: w.Damage?.Dps?.Distortion || 0
+        dmgDistort: w.Damage?.Dps?.Distortion || 0,
+        capAmmo: Number(cap.MaxAmmoLoad) || 0,
+        capRegen: Number(cap.MaxRegenPerSec) || 0,
+        capCooldown: Number(cap.Cooldown ?? cons.Cooldown) || 0,
+        chargeUp: !!chargeMode
       };
     } else if (tp === "Shield" && std.Shield) {
       rec.shield = {
@@ -334,6 +342,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
   }
   for (const s of shipsRaw) {
     if (!s.Name) continue;
+    if (/wikelo/i.test(s.Name) || /_Collector_/i.test(s.ClassName || "")) continue;
     const lp = filterPorts(s.Loadout);
     if (!lp.length) continue;
     collectStock(lp, s.Name);
@@ -341,6 +350,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
     const emMult = Number(s.Armor?.SignalMultipliers?.Electromagnetic) || 1;
     const rawLifeEm = Number(s.Emission?.EmGroupsShields?.LifeSupportGenerator) || 0;
     const lifeEm = rawLifeEm > 0 ? Math.round(rawLifeEm / emMult) : 0;
+    const wpnPoolMax = Number(s.PowerPools?.WeaponGun?.Size) || 0;
     const shipRec = {
       className: s.ClassName,
       name: s.Name,
@@ -352,6 +362,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       isVehicle: !!s.IsVehicle,
       emMult,
       lifeEm,
+      wpnPoolMax,
       qtFuel: s.QuantumTravel?.FuelCapacity || 0,
       shieldHp: s.ShieldHp || 0,
       power: s.Power || null,

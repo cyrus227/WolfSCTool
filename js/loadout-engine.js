@@ -48,10 +48,12 @@ export function extractShipSlots(ship, itemMaps) {
       const nodeCompatTypes = toArr(n.compatTypes);
 
       if (tp.startsWith("WeaponGun")) {
+        const isTurret = !!parentLabel;
+        const wIdx = slots.filter((s) => s.category === "WeaponGun" && (isTurret ? s.label.startsWith(parentLabel) : s.label.startsWith("主武器"))).length + 1;
         slots.push({
           id: `slot_${idx++}`,
           category: "WeaponGun",
-          label: parentLabel ? `${parentLabel} 武器` : `主武器 (${n.port})`,
+          label: isTurret ? `${parentLabel}武器 #${wIdx}` : `主武器 #${wIdx}`,
           port: n.port,
           size,
           editable: nodeEditable,
@@ -70,10 +72,11 @@ export function extractShipSlots(ship, itemMaps) {
         const firstM = firstChild ? itemMaps.byClass.get(firstChild.class) || null : null;
         const mSize = firstChild ? Number(firstChild.maxSize || firstM?.size || 1) : Math.max(1, size - 1);
         const missileEditable = nodeEditableChildren && (firstChild ? firstChild.editable !== false : true);
+        const mIdx = slots.filter((s) => s.category === "MissileLauncher").length + 1;
         slots.push({
           id: `slot_${idx++}`,
           category: "MissileLauncher",
-          label: `飛彈架 (${n.port})`,
+          label: `飛彈架 #${mIdx}`,
           port: n.port,
           size,
           editable: !isBespoke,
@@ -283,68 +286,127 @@ export function autoBuildShip(ship, itemMaps, rule) {
   const slots = extractShipSlots(ship, itemMaps);
   const src = normalizeAllowedSources(rule);
 
-  // 1. Weapons (auto-build always ignores Scatterguns while keeping them in Swap modal)
+  // 1. Weapons (auto-build always ignores Scatterguns while keeping them in Swap modal; avoids charge-up weapons unless preferred or no alternative)
   const isScattergun = (w) => SCATTERGUN_RE.test(w?.itemType || "") || SCATTERGUN_RE.test(w?.name || "");
-  const sortAlphaDpsBalance = (list, useBurst = false) => {
-    const maxDps = Math.max(1, ...list.map((w) => (useBurst ? w.weapon?.burstDps : w.weapon?.sustainedDps) || 0));
-    const maxAlpha = Math.max(1, ...list.map((w) => w.weapon?.alpha || 0));
-    return list.sort((a, b) => {
-      const da = ((useBurst ? a.weapon?.burstDps : a.weapon?.sustainedDps) || 0) / maxDps;
-      const db = ((useBurst ? b.weapon?.burstDps : b.weapon?.sustainedDps) || 0) / maxDps;
-      const aa = (a.weapon?.alpha || 0) / maxAlpha;
-      const ab = (b.weapon?.alpha || 0) / maxAlpha;
-      const sa = 0.35 * da + 0.65 * aa;
-      const sb = 0.35 * db + 0.65 * ab;
-      return sb - sa || (b.weapon?.alpha || 0) - (a.weapon?.alpha || 0);
-    });
+  const isChargeUpGun = (w) => !!(w?.weapon?.chargeUp || /mass driver|tachyon/i.test(`${w?.itemType || ""} ${w?.name || ""}`));
+  const isEnergyGun = (w) => (w?.weapon?.dmgEnergy || 0) > 0 && (w?.weapon?.dmgPhysical || 0) === 0;
+  const isBallisticGun = (w) => (w?.weapon?.dmgPhysical || 0) > 0;
+  const matchesWeaponTypePref = (w, pref) => {
+    if (!pref || pref === "any") return true;
+    const desc = `${w?.itemType || ""} ${w?.name || ""}`;
+    if (pref === "charged") return isChargeUpGun(w);
+    if (pref === "cannon") return /cannon/i.test(desc);
+    if (pref === "rapid") return /repeater|gatling/i.test(desc);
+    return true;
+  };
+  const typePref = rule.weaponTypePref || "any";
+
+  const pickBestWeapon = (s, dmgKind, targetVel = 0) => {
+    let cands = getCandidatesForSlot("WeaponGun", s.size, itemMaps, src, s, ship, false)
+      .filter((w) => w.weapon && w.weapon.sustainedDps > 0 && !isScattergun(w));
+    if (dmgKind === "energy") {
+      const e = cands.filter(isEnergyGun);
+      if (e.length) cands = e;
+    } else if (dmgKind === "ballistic") {
+      const b = cands.filter(isBallisticGun);
+      if (b.length) cands = b;
+    }
+    if (typePref === "charged") {
+      const ch = cands.filter(isChargeUpGun);
+      if (ch.length) cands = ch;
+    } else {
+      if (typePref !== "any") {
+        const byPref = cands.filter((w) => matchesWeaponTypePref(w, typePref));
+        if (byPref.length) cands = byPref;
+      }
+      // Avoid charge-up weapons unless there is no other choice
+      const nonCharge = cands.filter((w) => !isChargeUpGun(w));
+      if (nonCharge.length) cands = nonCharge;
+    }
+    if (targetVel > 0) {
+      const byVel = cands.filter((w) => Math.abs((w.weapon.speed || 0) - targetVel) <= 160);
+      if (byVel.length) cands = byVel;
+    }
+    cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0) || (b.weapon.burstDps || 0) - (a.weapon.burstDps || 0));
+    return cands[0] || null;
   };
 
   const wpnSlots = slots.filter((s) => s.category === "WeaponGun" && s.editable);
   if (rule.weaponStrategy !== "keep_stock" && wpnSlots.length) {
-    for (const s of wpnSlots) {
-      let cands = getCandidatesForSlot("WeaponGun", s.size, itemMaps, src, s, ship, false)
-        .filter((w) => w.weapon && w.weapon.sustainedDps > 0 && !isScattergun(w));
-      if (rule.weaponStrategy === "energy_alpha_dps") {
-        const energy = cands.filter((w) => (w.weapon.dmgEnergy || 0) > 0 && (w.weapon.dmgPhysical || 0) === 0);
-        if (energy.length) cands = energy;
-        sortAlphaDpsBalance(cands, false);
-      } else if (rule.weaponStrategy === "ballistic_alpha_dps") {
-        const ball = cands.filter((w) => (w.weapon.dmgPhysical || 0) > 0);
-        if (ball.length) cands = ball;
-        sortAlphaDpsBalance(cands, true);
-      } else if (rule.weaponStrategy === "energy_dps") {
-        const energy = cands.filter((w) => (w.weapon.dmgEnergy || 0) > 0 && (w.weapon.dmgPhysical || 0) === 0);
-        if (energy.length) cands = energy;
-        cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
-      } else if (rule.weaponStrategy === "high_vel") {
-        const energyRep = cands.filter((w) => (w.weapon.dmgEnergy || 0) > 0 && /repeater/i.test(w.itemType || w.name));
-        if (energyRep.length) cands = energyRep;
-        cands.sort((a, b) => (b.weapon.speed || 0) - (a.weapon.speed || 0) || (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
-      } else if (rule.weaponStrategy === "ballistic") {
-        const ball = cands.filter((w) => (w.weapon.dmgPhysical || 0) > 0);
-        if (ball.length) cands = ball;
-        cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
+    if (rule.weaponStrategy === "all_ballistic") {
+      for (const s of wpnSlots) {
+        const best = pickBestWeapon(s, "ballistic");
+        if (best) s.item = best;
       }
-      if (cands[0]) s.item = cands[0];
+    } else {
+      // Both energy_hybrid_95 and all_energy start with all-energy
+      for (const s of wpnSlots) {
+        const best = pickBestWeapon(s, "energy");
+        if (best) s.item = best;
+      }
     }
-    // Optional velocity matching across pilot guns (align to largest gun's velocity family)
+
+    // Optional velocity matching across weapons before hybrid check
     if (rule.matchVelocity && wpnSlots.length > 1) {
       const largest = [...wpnSlots].sort((a, b) => b.size - a.size)[0];
       const targetVel = largest?.item?.weapon?.speed || 0;
-      const isBallisticMode = rule.weaponStrategy === "ballistic" || rule.weaponStrategy === "ballistic_alpha_dps";
+      const dmgKind = rule.weaponStrategy === "all_ballistic" ? "ballistic" : "energy";
       if (targetVel > 0) {
         for (const s of wpnSlots) {
           if (Math.abs((s.item?.weapon?.speed || 0) - targetVel) > 160) {
-            const cands = getCandidatesForSlot("WeaponGun", s.size, itemMaps, src, s, ship, false)
-              .filter((w) => w.weapon && !isScattergun(w) && Math.abs((w.weapon.speed || 0) - targetVel) <= 160 && (isBallisticMode ? (w.weapon.dmgPhysical || 0) > 0 : (w.weapon.dmgEnergy || 0) > 0));
-            if (rule.weaponStrategy === "energy_alpha_dps" || rule.weaponStrategy === "ballistic_alpha_dps") {
-              sortAlphaDpsBalance(cands, isBallisticMode);
-            } else {
-              cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0));
-            }
-            if (cands[0]) s.item = cands[0];
+            const matched = pickBestWeapon(s, dmgKind, targetVel);
+            if (matched) s.item = matched;
           }
         }
+      }
+    }
+
+    // Hybrid rule: if energy efficiency < 95%, convert larger slots to ballistic (pairwise 兩兩一組 whenever possible)
+    if (rule.weaponStrategy === "energy_hybrid_95") {
+      const allWpnSlots = slots.filter((s) => s.category === "WeaponGun" && !s.removed && s.item);
+      const stockMaxWpn = Number(ship.wpnPoolMax > 0 ? ship.wpnPoolMax : (ship.power?.MaxSegments?.WeaponGun || 4));
+      const calcWpnEff = () => {
+        const raw = allWpnSlots.reduce((a, s) => a + (Number(s.item?.pwrMax) || 0), 0);
+        const cap = Math.max(stockMaxWpn, 1);
+        return raw > 0 ? Math.min(1, cap / raw) : 1;
+      };
+
+      const energySlotsLeft = new Set(wpnSlots.filter((s) => isEnergyGun(s.item)));
+      const anchorVel = rule.matchVelocity
+        ? (wpnSlots.find((s) => isEnergyGun(s.item))?.item?.weapon?.speed || 0)
+        : 0;
+
+      let guard = 0;
+      while (calcWpnEff() < 0.95 && energySlotsLeft.size > 0 && guard++ < 20) {
+        // Group remaining energy slots by size descending (prefer larger weapon slots first)
+        const bySize = new Map();
+        for (const s of energySlotsLeft) {
+          if (!bySize.has(s.size)) bySize.set(s.size, []);
+          bySize.get(s.size).push(s);
+        }
+        const sizesDesc = [...bySize.keys()].sort((a, b) => b - a);
+        let convertedAny = false;
+
+        for (const sz of sizesDesc) {
+          const group = bySize.get(sz);
+          // Pick 2 slots (pair) if >= 2 exist, else 1 slot
+          const batch = group.length >= 2 ? group.slice(0, 2) : group.slice(0, 1);
+          const candidateBallistic = pickBestWeapon(batch[0], "ballistic", anchorVel);
+          if (!candidateBallistic || !isBallisticGun(candidateBallistic)) continue;
+          // Ensure swapping actually reduces power draw
+          if ((Number(candidateBallistic.pwrMax) || 0) >= (Number(batch[0].item?.pwrMax) || 0)) continue;
+
+          for (const targetSlot of batch) {
+            const b = pickBestWeapon(targetSlot, "ballistic", anchorVel);
+            if (b && isBallisticGun(b)) {
+              targetSlot.item = b;
+              energySlotsLeft.delete(targetSlot);
+              convertedAny = true;
+            }
+          }
+          if (convertedAny) break;
+        }
+        if (!convertedAny) break;
       }
     }
   }
@@ -540,7 +602,8 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const totalGen = allStockPP ? Math.round(stockShipGen) : Math.floor(actPwrRaw * ppScale + 0.001);
 
   const wpnRaw = wpnSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0);
-  const maxWpn = Math.min(Math.max(Math.ceil(wpnRaw), 1), Math.max(Number(stockMaxSeg.WeaponGun || 4), 4));
+  const wpnPoolCap = Number(ship.wpnPoolMax > 0 ? ship.wpnPoolMax : Math.max(Number(stockMaxSeg.WeaponGun || 4), 4));
+  const maxWpn = wpnRaw > 0 ? Math.min(Math.max(Math.ceil(wpnRaw), 1), Math.max(wpnPoolCap, 1)) : 0;
   const maxEng = Number(stockMaxSeg.FlightController || 4);
   // Respect ship shield controller active cap (e.g., Prowler Utility 4xS2 uses 2 active generators)
   const rawShdPips = shdSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0);
@@ -656,15 +719,57 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const emMult = Number(ship.emMult) || 1;
   const estEm = Math.round((ppEm + coolEm + radarEm + shdEm + qtEm + wpnEm + lifeEm) * emMult);
 
-  return { mode, totalGen, used, spare, coreDeficit, pips, max, minRadar, coolingPct, coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm };
+  // Energy weapon capacitor efficiency (matches Erkul: pips.weapons / sum(weapon.pwrMax))
+  const wpnEfficiency = wpnRaw > 0 ? Math.min(1, pips.weapons / wpnRaw) : 1;
+
+  return { mode, totalGen, used, spare, coreDeficit, pips, max, minRadar, coolingPct, coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, wpnEfficiency };
+}
+
+export function computeWeaponCapStats(item, wpnEfficiency = 1) {
+  const w = item?.weapon;
+  if (!w) return null;
+  const isEnergyCap = (w.capAmmo > 0 && w.capRegen > 0) && ((w.dmgEnergy || 0) > 0 || (w.dmgDistort || 0) > 0);
+  if (!isEnergyCap) {
+    return {
+      isEnergyCap: false,
+      efficiency: 1,
+      effPct: 100,
+      ammo: 0,
+      fireSec: 0,
+      rechargeSec: 0,
+      sustainedDps: w.sustainedDps || 0
+    };
+  }
+  const eff = Math.max(0, Math.min(1, Number(wpnEfficiency) || 0));
+  if (eff <= 0) {
+    return { isEnergyCap: true, efficiency: 0, effPct: 0, ammo: 0, fireSec: 0, rechargeSec: 0, sustainedDps: 0 };
+  }
+  const ammo = Math.max(1, Math.round(w.capAmmo * eff));
+  const fireSec = w.rpm > 0 ? ammo / (w.rpm / 60) : 0;
+  const rechargeSec = (w.capCooldown || 0) + ammo / (w.capRegen * eff);
+  const cycle = fireSec + rechargeSec;
+  const sustainedDps = cycle > 0 ? (ammo * (w.alpha || 0)) / cycle : (w.sustainedDps || 0);
+  return {
+    isEnergyCap: true,
+    efficiency: eff,
+    effPct: Math.round(eff * 100),
+    ammo,
+    fireSec: Math.round(fireSec * 10) / 10,
+    rechargeSec: Math.round(rechargeSec * 10) / 10,
+    sustainedDps
+  };
 }
 
 // Compute headline combat/ship stats
-export function computeHeadlineStats(ship, slots) {
+export function computeHeadlineStats(ship, slots, wpnEfficiency = 1) {
   const active = slots.filter((s) => !s.removed);
   const wpns = active.filter((s) => s.category === "WeaponGun" && s.item?.weapon);
   const burstDps = Math.round(wpns.reduce((a, s) => a + (s.item.weapon.burstDps || 0), 0));
-  const sustainedDps = Math.round(wpns.reduce((a, s) => a + (s.item.weapon.sustainedDps || 0), 0));
+  const sustainedDps = Math.round(wpns.reduce((a, s) => {
+    const cs = computeWeaponCapStats(s.item, wpnEfficiency);
+    return a + (cs ? cs.sustainedDps : (s.item.weapon.sustainedDps || 0));
+  }, 0));
+  const hasEnergyCap = wpns.some((s) => computeWeaponCapStats(s.item, wpnEfficiency)?.isEnergyCap);
   const alpha = Math.round(wpns.reduce((a, s) => a + (s.item.weapon.alpha || 0), 0));
   const vels = [...new Set(wpns.map((s) => Math.round(s.item.weapon.speed || 0)).filter((v) => v > 0))];
 
@@ -680,7 +785,7 @@ export function computeHeadlineStats(ship, slots) {
   const qtSpool = qd?.quantum?.spool || 0;
   const qtSpeedKm = qd?.quantum?.speed ? Math.round(qd.quantum.speed / 1000) : 0;
 
-  return { burstDps, sustainedDps, alpha, vels, missileDmg, missileTotalCount, shieldHp, shieldRegen, qtName: qd?.name || "--", qtSpool, qtSpeedKm };
+  return { burstDps, sustainedDps, alpha, vels, hasEnergyCap, wpnEffPct: Math.round(Math.max(0, Math.min(1, wpnEfficiency)) * 100), missileDmg, missileTotalCount, shieldHp, shieldRegen, qtName: qd?.name || "--", qtSpool, qtSpeedKm };
 }
 
 // Exact Minimum-Stop Shopping Route Set-Cover Optimizer (or Cheapest)

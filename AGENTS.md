@@ -14,7 +14,8 @@ This repository is a **100% static, zero-build GitHub Pages web application** (H
 - **Local Environment**: Windows with PowerShell 5.1 and `curl.exe` (`--ssl-no-revoke` required for HTTPS curl on this host). Node.js / npm is **not** installed locally; Node 22 runs in GitHub Actions (`.github/workflows/deploy.yml`).
 - **Data Sources**:
   - **Game Data**: `StarCitizenWiki/scunpacked-data` (`master` branch: `blueprints.json`, `items.json`, `ships.json`, `ship-items.json`).
-  - **Shop Prices & Locations (Loadout Builder)**: **FleetYards API v1** (`https://api.fleetyards.net/v1/components`). **Do NOT use UEX Corp** as a shop source.
+  - **Shop Prices, Locations & Blueprint Slugs (Loadout Builder)**: **FleetYards API v1** (`https://api.fleetyards.net/v1/components` & `https://api.fleetyards.net/v1/blueprints`, linking craftable 🔧 icons to `https://fleetyards.net/catalogue/blueprints/<slug>/`). **Do NOT use UEX Corp** as a shop source.
+  - **Contract Rewards (Log Dashboard)**: **SCMDB** (`https://scmdb.net/data/game-versions.json` → latest `-live.` merged JSON, compiled into `catalogs/contracts_rewards_catalog.json` with a committed baseline in case Cloudflare blocks Actions runner IPs).
   - **Item & Blueprint External Links**: **Cornerstone Universal Item Finder** via universal UUID redirect `https://finder.cstone.space/Search/<UUID>` (note: `finder.cstone.space` has no blueprint list or `itemClass`-to-name API, so never scrape it for catalogs).
 - **Repository & Live Site**:
   - GitHub Repo: `https://github.com/cyrus227/WolfSCTool`
@@ -26,27 +27,29 @@ This repository is a **100% static, zero-build GitHub Pages web application** (H
 
 ```text
 sc-log-dashboard-web/
-├── index.html                  # Game Log Dashboard (4 tabs: 藍圖總覽, 物品與位置, 任務與合約, 生涯統計) + topbar link to loadout.html
-├── loadout.html                # Standalone Ship Loadout Builder & Rule Engine subpage + topbar link back to index.html
-├── styles.css                  # Shared dark minimalist design tokens & base components
-├── loadout.css                 # Loadout Builder layout, Erkul-style vertical bottom-to-top power pip columns, modals
+├── index.html                  # Game Log Dashboard (4 tabs: 藍圖總覽, 物品與位置, 任務與合約, 生涯統計) + unified top 2-button nav
+├── loadout.html                # Standalone Ship Loadout Builder & Rule Engine subpage + unified top 2-button nav
+├── styles.css                  # Shared dark minimalist design tokens, fluid responsive layout (up to 1920px), top nav & update badge
+├── loadout.css                 # Loadout Builder layout, Erkul-style vertical power pip columns, weapon efficiency bar, modals
 ├── js/
-│   ├── app.js                  # Game Log Dashboard controller, File System Access API 60s watcher, backup export/import
+│   ├── app.js                  # Game Log Dashboard controller, File System Access API 60s watcher, scmdb contract rewards, backup export/import
 │   ├── parser.js               # Game.log / logbackups incremental parser (blueprints, item locations, sessions, contracts)
 │   ├── catalogs.js             # Loads blueprints_catalog.json & items_catalog.json into IndexedDB
 │   ├── db.js                   # IndexedDB wrapper (wolfsctool_db_v1: handles, fileCache, catalogs, meta)
 │   ├── locations.js            # Stanton / Pyro / Nyx location name normalizer
-│   ├── loadout-rules.js        # Customizable per-build-type Rule Engine, QV Logistics loot set, localStorage + JSON export/import
-│   ├── loadout-engine.js       # Auto-builder, Power/Cooling/EM simulator (SCM/NAV/Sneak), Minimum-Stop Hub Set-Cover router
-│   └── loadout-app.js          # loadout.html UI controller, searchable ship picker, swap modal, Rule Editor modal, URL hash share
+│   ├── version-check.js        # Auto-detects new GitHub Pages deploys via build_info.json & shows top reload button
+│   ├── loadout-rules.js        # Customizable per-build-type Rule Engine, 7-source checklist, 4.x drop pools, localStorage + JSON export/import
+│   ├── loadout-engine.js       # Auto-builder, bidirectional compatibility engine, capacitor efficiency, Power/Cooling/EM simulator, Set-Cover router
+│   └── loadout-app.js          # loadout.html UI controller, sortable swap modal, Shopping Cart, My Loadouts, Erkul Bookmarklet, URL hash share
 ├── catalogs/                   # Generated static JSON catalogs (auto-rebuilt daily by GitHub Actions)
 │   ├── blueprints_catalog.json # Compact blueprints with outputUuid (1,620+ entries)
 │   ├── items_catalog.json      # Compact className -> {name, uuid, type, subType} (22,500+ entries)
-│   ├── build_info.json         # {builtUtc, commitSha} displayed in site footer as last update time
-│   ├── ships_loadout_catalog.json
-│   └── ship_items_catalog.json
+│   ├── contracts_rewards_catalog.json # SCMDB mission rewardUEC lookup (exact + placeholder templates; committed baseline)
+│   ├── build_info.json         # {builtUtc, commitSha} displayed in footer & polled by version-check.js
+│   ├── ships_loadout_catalog.json # Includes Editable, PortTags, RequiredTags, CompatibleTypes, emMult, lifeEm
+│   └── ship_items_catalog.json # Includes stockShips, craftable/bpUuid/fyBpSlug, tags/reqTags, weapon capacitor fields
 ├── scripts/
-│   └── build-catalogs.mjs      # Node 22 GitHub Actions script: builds all 4 catalogs + build_info.json
+│   └── build-catalogs.mjs      # Node 22 GitHub Actions script: builds all 5 catalogs + build_info.json
 └── .github/workflows/
     └── deploy.yml              # Daily (04:00 UTC) + push-to-main; MUST keep `build` and `deploy` as separate jobs (`needs: build`) to avoid GitHub Pages artifact race condition
 ```
@@ -71,23 +74,28 @@ sc-log-dashboard-web/
       - **LTP Migration (`migrate`)**: Moves all active non-consumable items (including old equipped & manual items) to the chosen Primary Residence (no longer flagged `old_version`) and clears old-patch consumables & corpse-lost records.
       - **Full Wipe (`wipe`)**: Removes all items before the newest version while **keeping all blueprint records intact**.
     - **`PRIMARY_RESIDENCES` (`js/locations.js`)**: Strictly limited to the 9 real selectable Primary Residences (People's Service Station Alpha, Levski, New Babbage, Orison, Area18, Lorville, Checkmate, Orbituary, Ruin Station); do NOT include LEO stations, Grim HEX, or outposts.
-  - **任務與合約**: Accepted / Completed / Failed KPIs, completion rate, top farmed contracts leaderboard (with blueprint drop counts), and searchable contract history.
+  - **任務與合約**: Accepted / Completed / Failed KPIs, completion rate, **estimated total aUEC & hourly aUEC/hr** matched against `contracts_rewards_catalog.json` (`scmdb.net` exact + placeholder templates, with per-contract custom aUEC override persisted in IndexedDB), top farmed contracts leaderboard (with blueprint drop counts), and searchable contract history.
+  - **Version Display**: Maps `Game.log` `Changelist` against `contracts_rewards_catalog.json` version so hotfix patches display accurately (e.g., `4.10.3-LIVE (13220821)` instead of raw `sc-alpha-4.10.0`) while keeping `extractMainVersion` stable for wipe detection.
   - **生涯統計**: Combines **Play Time** (`@session`-deduplicated, **merges consecutive sessions with downtime `< 5 mins`** while summing **actual in-game duration only** and showing `合併 N 段` badge, 7×24 heatmap, weekly bar chart, session history) + **Ships Flown** (`<Vehicle Control Flow>`) + **System Activity** (Stanton / Pyro / Nyx) + **Injuries** (body part + Tier 1–3) + **Crimes** (`CrimeStat Rating Increased` / Fines, excluding tutorial tips) + **Server Regions & Crash / 30k Stability**.
 - **Auto-Watch & Onboarding**: Uses Chrome/Edge File System Access API to watch `...\StarCitizen\LIVE` every 60s incrementally (with `webkitdirectory` fallback). Shows a 3-step `LIVE` folder locate tutorial modal (`#modal-folder-guide`, dismissible via IndexedDB) before picking a new folder.
-- **Footer**: Displays website last update time (`catalogs/build_info.json`) and credits all data sources (`StarCitizenWiki/scunpacked-data`, `finder.cstone.space`, local `Game.log`/`logbackups`, GitHub repo).
-- **Navigation**: Keep the 4 existing tabs clean; `loadout.html` is linked via the topbar button (`艦船配裝器 ↗`).
+- **Header, Footer & Navigation**: Both pages share the unified `WolfSCTool` title with GitHub avatar (`cyrus227.png`) + favicon/apple-touch-icon, a top-right 2-button switcher (`Log 儀表板` / `艦船配裝器`), automatic new-deploy reload button (`js/version-check.js`), and footer with last update time (`build_info.json`) and all data source credits.
 
 ---
 
 ## Part 2: Ship Loadout Builder & Rule Engine (`loadout.html`)
 
-- **Zero-Login Standalone**: Works immediately without connecting a `LIVE` log folder.
+- **Zero-Login Standalone**: Works immediately without connecting a `LIVE` log folder; starts with **no default ship selected** (empty state until user picks a ship or loads a saved loadout/hash).
 - **Customizable Build Rules (`js/loadout-rules.js`)**:
   - Built-in presets (`PvE 賞金`, `PvP 纏鬥`, `雙模式隱匿 Stealth`, `貨運跑商`) + user-creatable custom types saved in `localStorage` (`wolfsctool_loadout_rules_v1`) with JSON export/import & reset.
-  - Every preset independently configures: source mode (`shop` / `qv` / `all`), weapon strategy, velocity matching, largest changeable missile rack, S1–S3 EM missiles, shield strategy, QT strategy, sufficient-first Power Plant & Cooler retention, redundant 2nd cooler removal, radar strategy (`< S5` threshold), customizable SCM power priority order, stealth dual-mode/NAV toggles, and shopping route strategy (`fewest_stops` vs `cheapest`).
-- **Default User Build Standards**:
-  - **Shop-Buyable Default**: Default to in-game shop-buyable items (`FleetYards API v1`), with optional `QV Logistics Station` (`QV_LOOT_SET`) or full loot mode.
-  - **Missiles**: Largest possible missile size on any changeable rack (`MSD-4xx` for S4, etc.); **all S1–S3 missiles default to EM**.
+  - **7-Source Allowed Component Checklist (`allowedSources`)**: `shop`, `craftable`, `qv_logistics`, `cz`, `exec_hangar`, `hathor`, `other_loot` (defaults to `["shop"]` only).
+  - **4 Weapon Strategies (`weaponStrategy`)**: `energy_hybrid_95` (all energy unless weapon capacitor efficiency `< 95%`, then swaps larger slots to ballistic **pairwise 兩兩一組** whenever possible), `all_energy`, `all_ballistic`, `keep_stock`; plus independent **Weapon Type Preference (`weaponTypePref`)**: `any` / `cannon` / `rapid` (Repeater/Gatling). Auto-build always skips **Scatterguns** (while keeping them selectable in Swap Modal).
+  - Every preset also configures: velocity matching, largest changeable missile rack (**unchecked by default**), S1–S3 EM missiles, shield strategy, QT strategy, sufficient-first Power Plant & Cooler retention, redundant 2nd cooler removal, radar strategy (`< S5` threshold), customizable SCM power priority order, stealth dual-mode/NAV toggles, and shopping route strategy (`fewest_stops` vs `cheapest`).
+- **Default User Build Standards & UI Features**:
+  - **Compatibility & Deduplication**: Enforces official Star Citizen `Editable` / `EditableChildren`, bidirectional `PortTags` ↔ `RequiredTags`, `CompatibleTypes` (with `UNDEFINED` subType fallback for QD/Shield/Cooler), and global canonical deduplication across all component types/sizes. Locked slots show `🔒 原廠鎖定`.
+  - **Energy Weapon Capacitor Efficiency & EM**: Exact Erkul-matching capacitor efficiency (`pips.weapons / sum(weapon.pwrMax)` → ammo, fire/recharge seconds, live sustained DPS + efficiency bar) and ship Armor `emMult` + `lifeEm` idle EM model.
+  - **Weapon Icons & Blueprint Links**: Color-coded weapon damage icons (Energy = red, Ballistic = amber, Distortion = blue) + craftable 🔧 icon linking to `https://fleetyards.net/catalogue/blueprints/<slug>/` + `CStone ↗`.
+  - **Interactive Tools**: Grouped slot table with per-slot `↺ 原廠` reset; responsive sortable Swap Modal; persistent cross-ship **Shopping Cart** (`wolfsctool_loadout_cart_v1`, Bought/Installed linked checkboxes + red `✕` remove); independent **My Loadouts** (`wolfsctool_saved_loadouts_v1`, save/load/overwrite/JSON); pure-static **Erkul Auto-Click Bookmarklet** (`匯出到 Erkul ↗`); 4 KPI cards in 2×2 grid below Power Management.
+  - **Missiles**: All S1–S3 missiles default to EM; `largestMissileRack` is optional and defaults to `false`.
   - **SCM Power Pip Priority**: `Life Support (fixed 1 pip)` → `Shields (full)` → `Weapons (full)` → `Cooling (min sufficient; remove unneeded 2nd cooler completely if 1 suffices with ≤ power)` → `Engines (all remaining)` → `Radar (lowest priority, always online at MinPwr; extra pips only after Engines are full)`.
   - **Power Plant & Coolers**: Keep stock when already sufficient (do not chase highest-pip PP unnecessarily).
   - **Radar (`< S5`)**: Prefer lowest-power-pip radar with highest Aim-Assist (respecting true `pwrMin` when power is tight; `>= S5` prioritizes max absolute Aim-Assist).
@@ -98,11 +106,21 @@ sc-log-dashboard-web/
     - **Combat `SCM`**: Turning everything back ON must still satisfy normal ship power/cooling requirements.
   - **Shopping Route**: Default to **fewest travel hubs/stops** (exact set-cover optimizer in `computeShoppingRoute`), even if total aUEC is slightly higher.
   - **Power Management UI**: Erkul-style **vertical bottom-to-top pip columns** (`WPN`, `ENG`, `SHD`, `QT`, `RAD`, `LIF`, `COL`) with per-column power toggle (`⏻`) and live `SCM` / `NAV` / `潛行 SCM` / `潛行 NAV` switching.
+- **Implementation Guardrails (Known Gotchas)**:
+  - **Single-Child Array Normalization**: When walking `ships_loadout_catalog.json` in `js/loadout-engine.js`, always normalize `children` via `Array.isArray(n.children) ? n.children : (n.children ? [n.children] : [])` (PowerShell `ConvertTo-Json` unwraps 1-element arrays, which would otherwise drop single-weapon gimbal mounts).
+  - **Missile & Rack Filtering**: Exclude `-G` special missile variants (e.g., `TaskForce I-G`), and strictly match `MSD-<rackSize>` prefix against the hardpoint size so an S4 hardpoint never equips an S6 rack (`MSD-616`).
+  - **FleetYards Matching**: `scripts/build-catalogs.mjs` fetches `api.fleetyards.net/v1/components?perPage=240`, skips `category === "paints"`, and joins to `ship-items.json` via `scRef` (UUID) → `scKey` (`className`) → normalized name fallback.
+  - **Sharing & Erkul CORS**: `loadout.html` shares builds via URL hash (`#ship=...&rule=...&c=<base64>`) and Markdown copy; static pages cannot call `api.erkul.games/shares` directly due to CORS (live `erkul.games/s/{TOKEN}` links are handled by the global `star-citizen-erkul` skill).
 - **Related Agent Skill**: Global skill `star-citizen-erkul` lives at `~/.agents/skills/star-citizen-erkul/` for live Erkul verification & `erkul.games/s/{TOKEN}` link generation.
 
 ---
 
-## Deployment & Local Preview
+## Deployment, Pre-Push Verification & Local Preview
 
-- **GitHub Pages**: Push to `main` (or trigger `workflow_dispatch` on `.github/workflows/deploy.yml`). GitHub Actions runs `node scripts/build-catalogs.mjs` and deploys the site automatically.
+> [!IMPORTANT]
+> **Mandatory Deployment Guardrails (NEVER violate these):**
+> 1. **Do NOT upload or push to GitHub unless the user explicitly says so.** Always make edits and preview locally on `http://localhost:8765/` first.
+> 2. **Mandatory Pre-Push Verification**: Before uploading/pushing anything to GitHub, **run and test everything that changed** (start/use the local preview server, verify all modified pages/features in the browser with zero console/page/network errors, and confirm every changed behavior works as intended) before pushing.
+
+- **GitHub Pages**: Only when explicitly requested by the user, push to `main` (or trigger `workflow_dispatch` on `.github/workflows/deploy.yml`). GitHub Actions runs `node scripts/build-catalogs.mjs` and deploys the site automatically.
 - **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:8765/`.

@@ -72,9 +72,10 @@ export const DEFAULT_PRESETS = [
     id: "pve",
     name: "PvE 賞金",
     builtin: true,
-    description: "能量高單發 Alpha 與 DPS 平衡（預設偏向 Alpha，免彈藥），適合 VLRT–ERT 賞金任務。",
+    description: "全能量優先，電容效率低於 95% 時自動混搭實彈（大槽優先、兩兩一組），適合 VLRT–ERT 賞金任務。",
     allowedSources: ["shop"],
-    weaponStrategy: "energy_alpha_dps", // energy_alpha_dps | ballistic_alpha_dps | energy_dps | high_vel | ballistic | keep_stock
+    weaponStrategy: "energy_hybrid_95", // energy_hybrid_95 | all_energy | all_ballistic | keep_stock
+    weaponTypePref: "any", // any | cannon | rapid
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -98,7 +99,8 @@ export const DEFAULT_PRESETS = [
     builtin: true,
     description: "最高彈速能量連發（CF 系列）與快速回充護盾，重視纏鬥命中與機動。",
     allowedSources: ["shop"],
-    weaponStrategy: "high_vel",
+    weaponStrategy: "energy_hybrid_95",
+    weaponTypePref: "rapid",
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -118,11 +120,11 @@ export const DEFAULT_PRESETS = [
   },
   {
     id: "stealth",
-    name: "雙模式隱匿 Stealth",
+    name: "隱匿 Stealth",
     builtin: true,
     description: "潛行關閉武/盾/維生（引1/雷1/冷1）追求最低 EM；不限隱匿類護盾，開全電仍滿足自衛電力；潛行 NAV 亦壓低至引1/雷1/維0。",
     allowedSources: ["shop"],
-    weaponStrategy: "keep_stock",
+    weaponStrategy: "energy_hybrid_95",
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -146,7 +148,7 @@ export const DEFAULT_PRESETS = [
     builtin: true,
     description: "最速／長航程躍遷優先，搭配高血量防搶護盾，減少跑點與花費。",
     allowedSources: ["shop"],
-    weaponStrategy: "keep_stock",
+    weaponStrategy: "energy_hybrid_95",
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -195,9 +197,17 @@ export function loadRules() {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || !parsed.length) return DEFAULT_PRESETS.map(cloneRule);
     return parsed.map((p) => {
+      let ws = p.weaponStrategy || DEFAULT_PRESETS[0].weaponStrategy;
+      let wt = p.weaponTypePref || "any";
+      if (ws === "energy_dps" || ws === "energy_alpha_dps") ws = "energy_hybrid_95";
+      else if (ws === "high_vel") { ws = "energy_hybrid_95"; if (wt === "any") wt = "rapid"; }
+      else if (ws === "ballistic" || ws === "ballistic_alpha_dps") ws = "all_ballistic";
       const merged = {
         ...cloneRule(DEFAULT_PRESETS[0]),
         ...p,
+        name: (p.id === "stealth" && p.builtin && p.name === "雙模式隱匿 Stealth") ? "隱匿 Stealth" : (p.name || DEFAULT_PRESETS[0].name),
+        weaponStrategy: ws,
+        weaponTypePref: wt,
         allowedSources: normalizeAllowedSources(p.allowedSources || p.sourceMode),
         powerPriority: Array.isArray(p.powerPriority) && p.powerPriority.length === 5
           ? p.powerPriority
