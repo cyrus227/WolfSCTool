@@ -334,9 +334,28 @@ async function connectDirectory(pickNew = false) {
 }
 
 // ---------- Rendering ----------
+function formatDisplayVersion(m) {
+  if (!m || !m.branch) return { text: "尚未載入 Log", title: "" };
+  const cl = String(m.changelist || "").trim();
+  const catVer = String(contractRewardsCatalog?.version || "");
+  if (cl && catVer && catVer.includes(cl)) {
+    const clean = catVer.replace(new RegExp(`[.\\-_]?${cl}$`), "").replace(/-live$/i, "-LIVE").replace(/-ptu$/i, "-PTU");
+    return {
+      text: `${clean} (${cl})`,
+      title: `Game.log 原始分支：${m.branch} · Changelist ${cl}`
+    };
+  }
+  return {
+    text: cl ? `${m.branch} (${cl})` : m.branch,
+    title: ""
+  };
+}
+
 function renderHeaderAndKpi() {
   const m = DATA.meta;
-  $("meta-version").textContent = m.branch ? `${m.branch} (${m.changelist})` : "尚未載入 Log";
+  const ver = formatDisplayVersion(m);
+  $("meta-version").textContent = ver.text;
+  $("meta-version").title = ver.title;
   $("meta-char").textContent = m.character ? `角色：${m.character}` : "角色：--";
   $("meta-sync").textContent = m.totalFiles > 0
     ? `上次同步：${formatIsoToLocal(m.lastSyncUtc)} · 共 ${m.totalFiles} 份 log（略過 ${m.skippedFiles} 份舊備份、解析 ${m.newlyParsedFiles} 份）· 本機 IndexedDB`
@@ -1184,7 +1203,10 @@ async function loadContractRewardsCatalog() {
       }
     }).filter(Boolean);
     contractRewardsCatalog = cat;
-    if (DATA) renderContracts();
+    if (DATA) {
+      renderHeaderAndKpi();
+      renderContracts();
+    }
   } catch {}
 }
 
