@@ -10,8 +10,14 @@ function cleanName(raw) {
   return s;
 }
 
-async function fetchJson(url) {
-  const res = await fetch(url, { headers: { "User-Agent": "WolfSCTool-Actions/1.0" } });
+async function fetchJson(url, extraHeaders = {}) {
+  const res = await fetch(url, {
+    headers: {
+      "User-Agent": "Mozilla/5.0 (compatible; WolfSCTool/1.0; +https://github.com/cyrus227/WolfSCTool)",
+      "Accept": "application/json, text/plain, */*",
+      ...extraHeaders
+    }
+  });
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
   return res.json();
 }
