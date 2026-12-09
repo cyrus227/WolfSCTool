@@ -31,6 +31,7 @@ let itemLocationFilter = "all";
 let itemCategoryFilter = "all";
 let showLikelyGone = false;
 let itemVisibleLimit = 200;
+let contractsVisibleLimit = 100;
 
 const $ = (id) => document.getElementById(id);
 const supportsFsApi = typeof window.showDirectoryPicker === "function";
@@ -367,6 +368,10 @@ function renderHeaderAndKpi() {
   $("kpi-play-avg").textContent = Math.round(pt.avgMinutes);
   $("kpi-play-longest").textContent = `最長 ${formatDuration(pt.longestMinutes)}`;
 
+  if (DATA.contracts) {
+    $("tab-badge-contracts").textContent = DATA.contracts.completedCount;
+  }
+
   const restoreBtn = $("btn-restore-items");
   if (DATA.items.dismissedCount > 0) {
     restoreBtn.textContent = `還原已刪除項目 (${DATA.items.dismissedCount})`;
@@ -442,7 +447,7 @@ function renderBlueprints() {
   const tbody = $("bp-tbody");
 
   if (slice.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:28px;">沒有符合條件的藍圖</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:28px;">沒有符合條件的藍圖</td></tr>`;
   } else {
     tbody.innerHTML = slice.map((b) => {
       let badge = `<span class="pill pill-muted">未取得</span>`;
@@ -453,6 +458,9 @@ function renderBlueprints() {
       const cstoneBtn = b.outputUuid
         ? `<a class="cstone-link" href="https://finder.cstone.space/Search/${encodeURIComponent(b.outputUuid)}" target="_blank" rel="noopener noreferrer" title="在 Cornerstone Item Finder 開啟">cstone ↗</a>`
         : "";
+      const dropSrc = b.droppedByContract
+        ? `<span class="pill pill-indigo" title="${escapeHtml(b.droppedByContract)}">${escapeHtml(b.droppedByContract)}</span>`
+        : `<span class="meta-sub" style="margin:0;">--</span>`;
 
       return `<tr>
         <td><input type="checkbox" class="bp-checkbox" data-norm="${escapeHtml(b.normalizedName)}" ${b.found ? "checked" : ""} /></td>
@@ -462,6 +470,7 @@ function renderBlueprints() {
         </td>
         <td>${escapeHtml(b.category || "未分類")}</td>
         <td>${badge}</td>
+        <td>${dropSrc}</td>
         <td class="mono">${b.foundAtUtc ? formatIsoToLocal(b.foundAtUtc) : "--"}</td>
       </tr>`;
     }).join("");
@@ -604,11 +613,125 @@ function renderPlaytime() {
       }).join("");
 }
 
+function renderContracts() {
+  const ct = DATA.contracts || { acceptedCount: 0, completedCount: 0, failedCount: 0, completionRate: 0, topContracts: [], history: [] };
+  $("kpi-ct-accepted").textContent = ct.acceptedCount;
+  $("kpi-ct-completed").textContent = ct.completedCount;
+  $("kpi-ct-failed").textContent = ct.failedCount;
+  $("kpi-ct-rate").textContent = ct.completionRate;
+
+  const q = globalSearch.trim().toLowerCase();
+  const topList = (ct.topContracts || []).filter((c) => !q || c.title.toLowerCase().includes(q)).slice(0, 20);
+  $("contracts-top-tbody").innerHTML = topList.length === 0
+    ? `<tr><td colspan="5" style="text-align:center;color:var(--text-muted);padding:20px;">尚無合約統計紀錄</td></tr>`
+    : topList.map((c) => {
+        const bpBadge = c.bpDrops > 0 ? `<span class="pill pill-green">★ ${c.bpDrops} 張</span>` : `<span class="meta-sub" style="margin:0;">--</span>`;
+        return `<tr>
+          <td><strong>${escapeHtml(c.title)}</strong></td>
+          <td class="mono">${c.accepted}</td>
+          <td class="mono" style="color:#86efac;">${c.completed}</td>
+          <td class="mono" style="color:var(--text-muted);">${c.failed}</td>
+          <td>${bpBadge}</td>
+        </tr>`;
+      }).join("");
+
+  const hist = (ct.history || []).filter((c) => !q || c.title.toLowerCase().includes(q));
+  const slice = hist.slice(0, contractsVisibleLimit);
+  $("contracts-hist-tbody").innerHTML = slice.length === 0
+    ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">沒有符合條件的合約紀錄</td></tr>`
+    : slice.map((c) => {
+        let badge = `<span class="pill pill-muted">${escapeHtml(c.action)}</span>`;
+        if (c.action === "Complete") badge = `<span class="pill pill-green">✓ 完成</span>`;
+        else if (c.action === "Accepted") badge = `<span class="pill pill-indigo">接取</span>`;
+        else badge = `<span class="pill pill-amber">${escapeHtml(c.action)}</span>`;
+        return `<tr>
+          <td class="mono">${formatIsoToLocal(c.timestampUtc)}</td>
+          <td>${badge}</td>
+          <td>${escapeHtml(c.title)}</td>
+          <td class="mono" style="color:var(--text-muted);">${escapeHtml(c.sourceFile)}</td>
+        </tr>`;
+      }).join("");
+
+  const footer = $("contracts-footer");
+  if (hist.length > slice.length) {
+    footer.innerHTML = `<span>顯示 ${slice.length} / ${hist.length} 筆</span><button id="ct-more" class="btn btn-secondary btn-sm">載入更多</button>`;
+    $("ct-more").addEventListener("click", () => { contractsVisibleLimit += 100; renderContracts(); });
+  } else {
+    footer.innerHTML = `<span>共 ${hist.length} 筆合約事件</span>`;
+  }
+}
+
+function renderStatBars(containerId, rows, colorClass = "") {
+  const el = $(containerId);
+  if (!rows || rows.length === 0) {
+    el.innerHTML = `<div class="meta-sub">尚無紀錄</div>`;
+    return;
+  }
+  const maxV = Math.max(1, ...rows.map((r) => r.value));
+  el.innerHTML = rows.map((r) => {
+    const pct = Math.max(2, Math.round((r.value / maxV) * 100));
+    const cls = r.color || colorClass;
+    return `<div class="sb-row" title="${escapeHtml(r.label)}：${escapeHtml(r.display)}">
+      <span class="sb-label">${escapeHtml(r.label)}</span>
+      <div class="sb-track"><div class="sb-fill ${cls}" style="width:${pct}%"></div></div>
+      <span class="sb-val">${escapeHtml(r.display)}</span>
+    </div>`;
+  }).join("");
+}
+
+function renderCareer() {
+  const cr = DATA.career || {};
+
+  // 1. Ships Flown
+  const ships = (cr.ships || []).slice(0, 12).map((s) => ({ label: s.name, value: s.count, display: `${s.count} 次` }));
+  renderStatBars("career-ships", ships);
+
+  // 2. Systems Activity
+  const sys = cr.systems || { Stanton: 0, Pyro: 0, Nyx: 0 };
+  const sysTotal = (sys.Stanton || 0) + (sys.Pyro || 0) + (sys.Nyx || 0);
+  const sysRows = sysTotal > 0
+    ? [
+        { label: "Stanton", value: sys.Stanton || 0, display: `${Math.round(((sys.Stanton || 0) / sysTotal) * 100)}%`, color: "" },
+        { label: "Pyro", value: sys.Pyro || 0, display: `${Math.round(((sys.Pyro || 0) / sysTotal) * 100)}%`, color: "amber" },
+        { label: "Nyx", value: sys.Nyx || 0, display: `${Math.round(((sys.Nyx || 0) / sysTotal) * 100)}%`, color: "green" }
+      ]
+    : [];
+  renderStatBars("career-systems", sysRows);
+
+  // 3. Server Regions & Stability
+  const stab = cr.stability || { rawSessions: 0, cleanExits: 0, crashes: 0, crashRate: 0, error30k: 0, regions: [] };
+  $("career-stability-sub").textContent = `共 ${stab.rawSessions} 次啟動 · 正常退出 ${stab.cleanExits} 次 · 異常/閃退 ${stab.crashes} 次（${stab.crashRate}%）· 30k 斷線 ${stab.error30k} 次`;
+  const regRows = (stab.regions || []).map((r) => ({ label: r.region, value: r.count, display: `${r.count} 次` }));
+  renderStatBars("career-stability", regRows);
+
+  // 4. Injuries
+  const inj = cr.injuries || { total: 0, tiers: { 1: 0, 2: 0, 3: 0 }, parts: [] };
+  $("career-injury-sub").textContent = `累計受傷 ${inj.total} 次`;
+  $("career-injury-tiers").innerHTML = `
+    <span class="pill pill-amber">Tier 1 重傷：${inj.tiers[1] || 0}</span>
+    <span class="pill pill-indigo">Tier 2 中傷：${inj.tiers[2] || 0}</span>
+    <span class="pill pill-muted">Tier 3 輕傷：${inj.tiers[3] || 0}</span>
+  `;
+  const partRows = (inj.parts || []).slice(0, 8).map((p) => ({ label: p.part, value: p.count, display: `${p.count} 次`, color: "red" }));
+  renderStatBars("career-injury-parts", partRows);
+
+  // 5. Crimes
+  const crimes = cr.crimes || { total: 0, recent: [] };
+  $("career-crime-sub").textContent = `累計犯罪 / 罰單事件：${crimes.total} 筆`;
+  $("career-crimes").innerHTML = crimes.recent.length === 0
+    ? `<div class="meta-sub">尚無犯罪或罰單紀錄（良好公民！）</div>`
+    : crimes.recent.map((c) =>
+        `<div class="crime-item"><span>${escapeHtml(c.message)}</span><span class="mono" style="color:var(--text-muted);">${formatIsoToLocal(c.timestampUtc)}</span></div>`
+      ).join("");
+}
+
 function renderAll() {
   renderHeaderAndKpi();
   populateFilterSelects();
   renderBlueprints();
   renderItems();
+  renderContracts();
+  renderCareer();
   renderPlaytime();
 }
 
@@ -625,8 +748,10 @@ $("global-search").addEventListener("input", (e) => {
   globalSearch = e.target.value;
   bpVisibleLimit = 200;
   itemVisibleLimit = 200;
+  contractsVisibleLimit = 100;
   renderBlueprints();
   renderItems();
+  renderContracts();
 });
 
 $("bp-status-pills").querySelectorAll(".filter-pill").forEach((p) => {
@@ -957,6 +1082,21 @@ $("file-import-backup").addEventListener("change", async (e) => {
   } finally { e.target.value = ""; }
 });
 
+async function loadBuildInfo() {
+  try {
+    const res = await fetch("./catalogs/build_info.json", { cache: "no-cache" });
+    if (res.ok) {
+      const info = await res.json();
+      const sha = info.commitSha ? ` (${info.commitSha})` : "";
+      $("site-last-updated").textContent = `${formatIsoToLocal(info.builtUtc)}${sha}`;
+      return;
+    }
+  } catch {}
+  if (bpCatalog && bpCatalog.fetchedUtc) {
+    $("site-last-updated").textContent = formatIsoToLocal(bpCatalog.fetchedUtc);
+  }
+}
+
 // ---------- Boot ----------
 async function init() {
   const savedOv = await db.getMeta("overrides");
@@ -984,6 +1124,7 @@ async function init() {
   itemCatalog = catRes.itemCatalog;
 
   rebuildAndRender(lastStats);
+  loadBuildInfo();
 
   // Check previously saved directory handle
   if (supportsFsApi) {
