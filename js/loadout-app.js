@@ -6,7 +6,7 @@ import {
 } from "./loadout-rules.js";
 import {
   buildItemMaps, extractShipSlots, getCandidatesForSlot,
-  autoBuildShip, simulatePower, computeWeaponCapStats, computeHeadlineStats, computeShoppingRoute
+  autoBuildShip, findBestRadarForSlot, findBestCoolerForSlot, simulatePower, computeWeaponCapStats, computeHeadlineStats, computeShoppingRoute
 } from "./loadout-engine.js";
 import { startVersionWatcher } from "./version-check.js";
 
@@ -298,20 +298,20 @@ function formatSlotStats(s) {
     return `可掛載 ${s.missileCount || 1}× S${s.missileSize || 1} 飛彈`;
   }
   if (s.category === "Shield" && it.shield) {
-    return `${fmtNum(Math.round(it.shield.hp))} HP · ${fmtNum(Math.round(it.shield.regen))}/s · ${it.pwrMax}p`;
+    return `${fmtNum(Math.round(it.shield.hp))} HP · ${fmtNum(Math.round(it.shield.regen))}/s · 電力 ${it.pwrMin}-${it.pwrMax}p`;
   }
   if (s.category === "PowerPlant") {
     return `產電 ${it.pwrGen}p · EM ${fmtNum(it.emMax)}`;
   }
   if (s.category === "Cooler") {
-    return `${it.coolGen} cool/s · ${it.pwrMax}p · EM ${fmtNum(it.emMin)}`;
+    return `${it.coolGen} cool/s · 電力 ${it.pwrMin}-${it.pwrMax}p · EM ${fmtNum(it.emMin)}`;
   }
   if (s.category === "QuantumDrive") {
-    return `Spool ${it.quantum?.spool || "--"}s · ${it.pwrMax}p · EM ${fmtNum(it.emMax)}`;
+    return `Spool ${it.quantum?.spool || "--"}s · 電力 ${it.pwrMin}-${it.pwrMax}p · EM ${fmtNum(it.emMax)}`;
   }
   if (s.category === "Radar") {
     const aa = it.radar?.AimAssist;
-    return `Pwr ${it.pwrMin}-${it.pwrMax} · Aim ${fmtNum(aa?.DistanceMinAssignment || 0)}-${fmtNum(aa?.DistanceMaxAssignment || 0)}m · EM ${fmtNum(it.emMin)}`;
+    return `電力 ${it.pwrMin}-${it.pwrMax}p · Aim ${fmtNum(aa?.DistanceMinAssignment || 0)}-${fmtNum(aa?.DistanceMaxAssignment || 0)}m · EM ${fmtNum(it.emMin)}`;
   }
   return "--";
 }
@@ -328,8 +328,17 @@ const SLOT_GROUP_META = {
 
 function getSlotSortRank(s) {
   const meta = SLOT_GROUP_META[s.category] || { group: "other", groupLabel: "其他系統", order: 99 };
-  const isTurret = s.category === "WeaponGun" && /砲塔/.test(s.label || "") ? 1 : 0;
-  return { ...meta, isTurret };
+  const ctrlMap = { pilot: 0, remote: 1, manned: 2, turret: 2, pdc: 3 };
+  const ctrlOrder = s.category === "WeaponGun" ? (ctrlMap[s.control] ?? 0) : 0;
+  return { ...meta, ctrlOrder };
+}
+
+function controlBadgeHtml(s) {
+  if (s.category !== "WeaponGun") return "";
+  if (s.control === "pdc") return `<span class="slot-ctrl-badge ctrl-pdc" title="AI 自動防禦點防砲塔">PDC</span>`;
+  if (s.control === "manned" || s.control === "turret") return `<span class="slot-ctrl-badge ctrl-manned" title="非駕駛員有人砲塔（Manned Turret）">Manned</span>`;
+  if (s.control === "remote") return `<span class="slot-ctrl-badge ctrl-remote" title="非駕駛員遙控砲塔（Remote Turret）">Remote</span>`;
+  return `<span class="slot-ctrl-badge ctrl-pilot" title="駕駛員可直接控制開火">Pilot</span>`;
 }
 
 function renderSlots() {
@@ -341,7 +350,7 @@ function renderSlots() {
     .map((s, origIdx) => ({ s, origIdx, rank: getSlotSortRank(s) }))
     .sort((a, b) =>
       a.rank.order - b.rank.order ||
-      a.rank.isTurret - b.rank.isTurret ||
+      a.rank.ctrlOrder - b.rank.ctrlOrder ||
       (Number(b.s.size) || 0) - (Number(a.s.size) || 0) ||
       a.origIdx - b.origIdx
     );
@@ -352,7 +361,7 @@ function renderSlots() {
     const mKey = s.category === "MissileLauncher"
       ? `|${s.missileItem?.className || "__NONE__"}|${s.missileCount || 0}|${s.missileSize || 0}|${s.missileEditable !== false}`
       : "";
-    return `${s.category}|${rank.isTurret}|${s.size}|${!!s.editable}|${itemKey}${mKey}`;
+    return `${s.category}|${s.control || ""}|${s.size}|${!!s.editable}|${itemKey}${mKey}`;
   };
 
   // Build display entries (either collapsed groups of identical slots or 1-to-1 slots)
@@ -399,17 +408,17 @@ function renderSlots() {
       : `${weaponDmgIconHtml(s.item)}${craftWrenchHtml(s.item)}<strong>${s.item?.name || "--"}</strong>${chargeUpBadgeHtml(s.item)} <span class="meta-sub">[S${s.size}${s.item?.itemClass ? " " + s.item.itemClass : ""}]</span>`;
 
     let actionHtml = canSwapMain
-      ? `<button class="btn btn-secondary btn-sm" data-act="swap">更換</button>`
-      : `<span class="pill pill-muted" title="此槽位在遊戲中為原廠鎖定（Editable: false），無法更換">🔒 原廠鎖定</span>`;
-    if (s.category === "Cooler" && coolerCount >= 2 && canSwapMain) {
-      actionHtml = s.removed
-        ? `<button class="btn btn-secondary btn-sm" data-act="restore">裝回</button>`
-        : `<button class="btn btn-secondary btn-sm" data-act="swap">換</button> <button class="btn btn-secondary btn-sm" data-act="remove" title="${cnt > 1 ? "拆除 1 顆冷卻器並展開" : "拆除冷卻器"}">拆</button>`;
+      ? ""
+      : `<span class="pill pill-muted" title="此槽位在遊戲中為原廠鎖定（Editable: false），無法更換">🔒</span>`;
+    if (s.category === "Cooler" && canSwapMain && !s.removed) {
+      actionHtml += ` <button class="btn btn-secondary btn-sm btn-icon-act" data-act="best-cooler" title="依目前散熱需求，自動尋找最省電力的冷卻器">⚡</button>`;
+    } else if (s.category === "Radar" && canSwapMain) {
+      actionHtml += ` <button class="btn btn-secondary btn-sm btn-icon-act" data-act="best-radar" title="依目前配裝的剩餘電力，自動尋找實際 Aim-Assist 最遠的雷達">⚡</button>`;
     }
 
     if (changed && !isLockedSlot) {
       const stockTitle = `還原為原廠：${s.stockItem?.name || "--"}`;
-      actionHtml += ` <button class="btn btn-secondary btn-sm" data-act="stock" title="${escapeAttr(stockTitle)}">↺ 原廠</button>`;
+      actionHtml += ` <button class="btn btn-secondary btn-sm btn-icon-act" data-act="stock" title="${escapeAttr(stockTitle)}">↺</button>`;
     }
 
     const slotLabelHtml = cnt > 1
@@ -418,11 +427,11 @@ function renderSlots() {
     const portTitle = groupSlots.map((x) => x.port).filter(Boolean).join(", ");
 
     tr.innerHTML = `
-      <td title="${escapeAttr(portTitle)}" style="white-space:nowrap;"><span class="slot-size-badge">S${s.size}</span>${slotLabelHtml}</td>
+      <td title="${escapeAttr(portTitle)}" style="white-space:nowrap;"><span class="slot-size-badge">S${s.size}</span>${controlBadgeHtml(s)}${slotLabelHtml}</td>
       <td>${nameHtml}</td>
       <td><span class="src-badge src-${src.kind}" title="${escapeAttr(src.title)}">${src.label}</span></td>
       <td class="meta-sub" style="color:var(--text);">${formatSlotStats(s)}</td>
-      <td style="white-space:nowrap;">${actionHtml}</td>
+      <td><div class="slot-actions">${actionHtml}</div></td>
     `;
 
     tr.onclick = (e) => {
@@ -456,6 +465,48 @@ function renderSlots() {
         state.manualPips = null;
         renderAll();
         syncUrlHash();
+      } else if (act === "best-cooler") {
+        const rule = getActiveRule();
+        const beforeSim = simulatePower(state.ship, state.slots, state.itemMaps, rule, "scm");
+        const best = findBestCoolerForSlot(state.ship, state.slots, groupSlots, state.itemMaps, rule);
+        if (!best?.item) {
+          showToast("目前允許來源中找不到相容冷卻器");
+          return;
+        }
+        if (best.item.className === s.item?.className && !s.removed) {
+          showToast(`目前冷卻器「${s.item.name}」已是最省電選擇（冷卻 ${beforeSim.pips.cooling}p · ${beforeSim.coolingPct}%）`);
+          return;
+        }
+        for (const gs of groupSlots) {
+          gs.removed = false;
+          gs.item = best.item;
+        }
+        state.buildMode = "custom";
+        state.manualPips = null;
+        renderAll();
+        syncUrlHash();
+        showToast(`已換裝最佳冷卻器：${best.item.name}（冷卻電力 ${beforeSim.pips.cooling}p → ${best.coolPips}p · ${best.coolPct}%）`);
+      } else if (act === "best-radar") {
+        const rule = getActiveRule();
+        const beforeSim = simulatePower(state.ship, state.slots, state.itemMaps, rule, "scm");
+        const best = findBestRadarForSlot(state.ship, state.slots, s, state.itemMaps, rule);
+        if (!best?.item) {
+          showToast("目前允許來源中找不到相容雷達");
+          return;
+        }
+        if (best.item.className === s.item?.className && !s.removed) {
+          showToast(`目前雷達「${s.item.name}」已是剩餘電力下最遠 Aim-Assist（${fmtNum(beforeSim.aimAssist)}m）`);
+          return;
+        }
+        for (const gs of groupSlots) {
+          gs.removed = false;
+          gs.item = best.item;
+        }
+        state.buildMode = "custom";
+        state.manualPips = null;
+        renderAll();
+        syncUrlHash();
+        showToast(`已換裝最佳雷達：${best.item.name}（Aim-Assist ${fmtNum(beforeSim.aimAssist)}m → ${fmtNum(best.aim)}m）`);
       } else if (act === "restore") {
         for (const gs of groupSlots) gs.removed = false;
         state.buildMode = "custom";
@@ -482,10 +533,10 @@ function renderSlots() {
         ? `${mSig} · 總傷 ${mDmgTotal} dmg (${totalMissiles}×${fmtNum(Math.round(m.missile.damage))}) · 鎖定 ${mLock}`
         : "--";
       let mAct = canSwapMissile
-        ? `<button class="btn btn-secondary btn-sm" data-act="missile">更換</button>`
-        : `<span class="pill pill-muted">🔒 原廠鎖定</span>`;
+        ? ""
+        : `<span class="pill pill-muted" title="此飛彈槽位在遊戲中為原廠鎖定，無法更換">🔒</span>`;
       if (missileChanged && canSwapMissile && s.stockMissile && Number(s.stockMissile.size) === Number(s.missileSize)) {
-        mAct += ` <button class="btn btn-secondary btn-sm" data-act="missile-stock" title="${escapeAttr(`還原為原廠飛彈：${s.stockMissile.name}`)}">↺ 原廠</button>`;
+        mAct += ` <button class="btn btn-secondary btn-sm btn-icon-act" data-act="missile-stock" title="${escapeAttr(`還原為原廠飛彈：${s.stockMissile.name}`)}">↺</button>`;
       }
       const mLabelHtml = cnt > 1
         ? `飛彈 ×${totalMissiles} <span class="meta-sub">(${cnt}架×${s.missileCount || 1})</span>`
@@ -495,7 +546,7 @@ function renderSlots() {
         <td>${craftWrenchHtml(m)}<strong>${m?.name || "--"}</strong></td>
         <td><span class="src-badge src-${mSrc.kind}" title="${escapeAttr(mSrc.title)}">${mSrc.label}</span></td>
         <td class="meta-sub" style="color:var(--text);">${mStats}</td>
-        <td style="white-space:nowrap;">${mAct}</td>
+        <td><div class="slot-actions">${mAct}</div></td>
       `;
       mTr.onclick = (e) => {
         if (e.target.closest("a")) return;
@@ -655,58 +706,113 @@ function renderPowerAndKpis() {
     dualStrip.classList.add("hidden");
   }
 
-  const prioNames = (rule.powerPriority || []).map((k) => PRIORITY_LABELS[k].split(" ")[0]).join(" → ");
-  $("pwr-priority-sub").textContent = `優先序：維生(${rule.lifeSupportPips ?? 1}) → ${prioNames}`;
+  const coolerRows = (sim.coolerCols?.length)
+    ? sim.coolerCols.map((cc, idx) => ({
+        key: cc.key,
+        label: sim.coolerCols.length > 1 ? `冷卻 ${idx + 1}\nCOL ${idx + 1}` : "冷卻\nCOL",
+        color: "on-cool",
+        disabledIn: []
+      }))
+    : [{ key: "cooling", label: "冷卻\nCOL", color: "on-cool", disabledIn: [] }];
 
+  const isNavMode = state.powerMode === "nav" || state.powerMode === "sneak_nav";
   const rows = [
     { key: "weapons", label: "武器\nWPN", color: "on-wpn", disabledIn: ["nav", "sneak_nav"] },
     { key: "engines", label: "引擎\nENG", color: "on-eng", disabledIn: [] },
-    { key: "shields", label: "護盾\nSHD", color: "on-shd", disabledIn: ["nav", "sneak_nav"] },
-    { key: "quantum", label: "躍遷\nQT",  color: "on-qt",  disabledIn: ["scm", "sneak_scm"] },
+    ...(isNavMode ? [] : [{ key: "shields", label: "護盾\nSHD", color: "on-shd", disabledIn: [] }]),
+    ...(isNavMode ? [{ key: "quantum", label: "躍遷\nQT", color: "on-qt", disabledIn: [] }] : []),
     { key: "radar",   label: "雷達\nRAD", color: "on-rad", disabledIn: [] },
     { key: "life",    label: "維生\nLIF", color: "on-life", disabledIn: [] },
-    { key: "cooling", label: "冷卻\nCOL", color: "on-cool", disabledIn: [] }
+    ...coolerRows
   ];
 
   const list = $("pwr-pip-list");
   list.innerHTML = "";
+  list.style.gridTemplateColumns = `repeat(${rows.length}, minmax(0, 1fr))`;
+  const SEG_H = 11;
+  const SEG_GAP = 3;
+  const maxAnyPips = Math.max(10, ...rows.map((r) => sim.max[r.key] || 0));
+  const barHeightPx = maxAnyPips * SEG_H + Math.max(0, maxAnyPips - 1) * SEG_GAP + 10;
+
   for (const row of rows) {
     const maxP = sim.max[row.key] || 0;
     const curP = sim.pips[row.key] || 0;
+    const blocks = sim.pipBlocks?.[row.key] || Array.from({ length: maxP }, () => 1);
     const isModeDisabled = row.disabledIn.includes(state.powerMode);
     const col = document.createElement("div");
     col.className = `pip-col ${isModeDisabled ? "is-offline" : ""}`;
     let segs = "";
-    for (let i = 1; i <= maxP; i++) {
-      segs += `<span class="pip-seg ${i <= curP ? row.color : ""}" data-key="${row.key}" data-val="${i}" title="${row.label.replace("\n", " ")} ${i}/${maxP}"></span>`;
+    let acc = 0;
+    for (const span of blocks) {
+      const prevVal = acc;
+      acc += span;
+      const hPx = span * SEG_H + (span - 1) * SEG_GAP;
+      const isOn = curP >= acc;
+      const isMerged = span > 1;
+      const lbl = row.label.replace("\n", " ");
+      const title = isMerged
+        ? `${lbl} ${acc}/${maxP}（最低啟動需求合併 ${span} 格）`
+        : `${lbl} ${acc}/${maxP}`;
+      segs += `<span class="pip-seg ${isOn ? row.color : ""} ${isMerged ? "is-merged" : ""}" style="height:${hPx}px;" data-key="${row.key}" data-val="${acc}" data-prev="${prevVal}" title="${title}"></span>`;
     }
     col.innerHTML = `
       <div class="pip-count">${curP}/${maxP}</div>
-      <div class="pip-bar">${segs}</div>
+      <div class="pip-bar" style="height:${barHeightPx}px;">${segs}</div>
       <button class="pip-pwr-btn ${curP > 0 ? "is-on" : ""}" data-toggle="${row.key}" title="切換電源開關">⏻</button>
       <div class="pip-label">${row.label.replace("\n", "<br/>")}</div>
     `;
-    col.querySelectorAll(".pip-seg").forEach((seg) => {
-      seg.onclick = () => {
-        const k = seg.dataset.key;
-        const v = Number(seg.dataset.val);
-        const next = { ...sim.pips };
-        next[k] = next[k] === v ? v - 1 : v;
+    const flashInsufficient = () => {
+      const bar = col.querySelector(".pip-bar");
+      if (!bar) return;
+      bar.classList.remove("pip-flash-red");
+      void bar.offsetWidth;
+      bar.classList.add("pip-flash-red");
+      setTimeout(() => bar.classList.remove("pip-flash-red"), 420);
+    };
+    const applyTargetPips = (desired) => {
+      const next = { ...sim.pips };
+      if (desired <= curP) {
+        next[row.key] = desired;
         state.manualPips = next;
         renderPowerAndKpis();
+        return;
+      }
+      const avail = Math.max(0, sim.spare);
+      if (avail <= 0) {
+        flashInsufficient();
+        return;
+      }
+      const cap = Math.min(desired, curP + avail);
+      // Snap down to the highest valid block boundary <= cap (respecting merged pwrMin blocks)
+      let best = curP;
+      let sum = 0;
+      for (const sp of blocks) {
+        sum += sp;
+        if (sum > curP && sum <= cap) best = sum;
+      }
+      if (best <= curP) {
+        flashInsufficient();
+        return;
+      }
+      next[row.key] = best;
+      state.manualPips = next;
+      renderPowerAndKpis();
+    };
+    col.querySelectorAll(".pip-seg").forEach((seg) => {
+      seg.onclick = () => {
+        const v = Number(seg.dataset.val);
+        const prev = Number(seg.dataset.prev);
+        applyTargetPips(curP === v ? prev : v);
       };
     });
     const pwrBtn = col.querySelector(".pip-pwr-btn");
     if (pwrBtn) {
       pwrBtn.onclick = () => {
-        const next = { ...sim.pips };
         if (curP > 0) {
-          next[row.key] = 0;
+          applyTargetPips(0);
         } else {
-          next[row.key] = row.key === "radar" ? sim.minRadar : maxP;
+          applyTargetPips(row.key === "radar" ? (blocks[0] || sim.minRadar) : maxP);
         }
-        state.manualPips = next;
-        renderPowerAndKpis();
       };
     }
     list.appendChild(col);
@@ -716,7 +822,16 @@ function renderPowerAndKpis() {
   $("pwr-total-val").style.color = sim.spare < 0 ? "var(--red)" : "var(--green)";
   $("pwr-cool-val").textContent = `${sim.coolingPct}%`;
   $("pwr-cool-val").style.color = sim.coolingPct < 90 ? "var(--amber)" : "var(--green)";
-  $("pwr-em-val").textContent = `${fmtNum(sim.estEm)} / ${fmtNum(sim.aimAssist)}m`;
+  $("pwr-em-val").textContent = `${fmtNum(sim.estEm)} / ${fmtNum(sim.estIr)}`;
+  const csEl = $("pwr-cs-val");
+  if (csEl) {
+    const cs = Array.isArray(state.ship?.cs) ? state.ship.cs : [0, 0, 0];
+    csEl.textContent = cs.some((v) => v > 0)
+      ? cs.map((v) => fmtNum(v)).join(" / ")
+      : "--";
+  }
+  const aimEl = $("pwr-aim-val");
+  if (aimEl) aimEl.textContent = `${fmtNum(sim.aimAssist)} m`;
 
   // Erkul-style Energy Weapon Efficiency Bar
   const effBox = $("pwr-wpn-eff-box");
@@ -1393,7 +1508,8 @@ function getSwapStatColumns(cat) {
       cols: [
         { key: "hp", label: "護盾 HP", align: "right", defaultDir: "desc", val: (it) => it.shield?.hp || 0, fmt: (it) => fmtNum(Math.round(it.shield?.hp || 0)) },
         { key: "regen", label: "回充 (/s)", align: "right", defaultDir: "desc", val: (it) => it.shield?.regen || 0, fmt: (it) => fmtNum(Math.round(it.shield?.regen || 0)) },
-        { key: "pwrMax", label: "電力 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "pwrMin", label: "最低電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMin || 0, fmt: (it) => `${it.pwrMin || 0}p` },
+        { key: "pwrMax", label: "最大電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
         { key: "emMax", label: "EM", align: "right", defaultDir: "asc", val: (it) => it.emMax || 0, fmt: (it) => fmtNum(Math.round(it.emMax || 0)) }
       ]
     };
@@ -1412,7 +1528,8 @@ function getSwapStatColumns(cat) {
       defaultSort: { key: "pwrMax", dir: "asc" },
       cols: [
         { key: "coolGen", label: "冷卻 (/s)", align: "right", defaultDir: "desc", val: (it) => it.coolGen || 0, fmt: (it) => fmtNum(it.coolGen || 0) },
-        { key: "pwrMax", label: "電力 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "pwrMin", label: "最低電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMin || 0, fmt: (it) => `${it.pwrMin || 0}p` },
+        { key: "pwrMax", label: "最大電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
         { key: "emMin", label: "EM (Min)", align: "right", defaultDir: "asc", val: (it) => it.emMin || 0, fmt: (it) => fmtNum(Math.round(it.emMin || 0)) }
       ]
     };
@@ -1423,7 +1540,8 @@ function getSwapStatColumns(cat) {
       cols: [
         { key: "qtSpeed", label: "速度 (Mm/s)", align: "right", defaultDir: "desc", val: (it) => it.quantum?.speed || 0, fmt: (it) => it.quantum?.speed ? (it.quantum.speed / 1e6).toFixed(1) : "--" },
         { key: "spool", label: "Spool (s)", align: "right", defaultDir: "asc", val: (it) => it.quantum?.spool || 999, fmt: (it) => it.quantum?.spool ? `${Number(it.quantum.spool).toFixed(1)}s` : "--" },
-        { key: "pwrMax", label: "電力 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
+        { key: "pwrMin", label: "最低電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMin || 0, fmt: (it) => `${it.pwrMin || 0}p` },
+        { key: "pwrMax", label: "最大電 (p)", align: "right", defaultDir: "asc", val: (it) => it.pwrMax || 0, fmt: (it) => `${it.pwrMax || 0}p` },
         { key: "emMax", label: "EM (Max)", align: "right", defaultDir: "asc", val: (it) => it.emMax || 0, fmt: (it) => fmtNum(Math.round(it.emMax || 0)) }
       ]
     };
@@ -1510,7 +1628,11 @@ function openSwapModal(slot, isMissile) {
     });
   }
   const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
-  $("btn-swap-remove").classList.toggle("hidden", !(slot.category === "Cooler" && coolerCount >= 2));
+  const canRemoveCooler = slot.category === "Cooler" && coolerCount >= 2;
+  const canRemoveWeapon = !isMissile && slot.category === "WeaponGun" && slot.editable;
+  const rmBtn = $("btn-swap-remove");
+  rmBtn.classList.toggle("hidden", !(canRemoveCooler || canRemoveWeapon));
+  rmBtn.textContent = canRemoveWeapon ? "卸除此武器（留空）" : "移除此冷卻器（留空）";
   renderSwapList();
   $("swap-modal-backdrop").classList.remove("hidden");
 }
@@ -1618,7 +1740,11 @@ function renderSwapList() {
       if (e.target.closest("a")) return;
       const applyAll = $("swap-apply-all").checked;
       const targets = applyAll
-        ? state.slots.filter((s) => s.category === slot.category && (state.swapIsMissile ? s.missileSize === slot.missileSize : (s.size === slot.size && s.editable)))
+        ? state.slots.filter((s) =>
+            s.category === slot.category &&
+            (s.category !== "WeaponGun" || s.control === slot.control) &&
+            (state.swapIsMissile ? s.missileSize === slot.missileSize : (s.size === slot.size && s.editable))
+          )
         : [slot];
       for (const t of targets) {
         t.removed = false;
@@ -1699,6 +1825,7 @@ function openRuleModal(createNew = false) {
   renderSourcesChecklist(r.allowedSources);
   $("rf-weapon").value = r.weaponStrategy;
   $("rf-weapon-type").value = r.weaponTypePref || "any";
+  $("rf-non-pilot-weapon").value = r.nonPilotWeaponStrategy || "remove_all";
   $("rf-shield").value = r.shieldStrategy;
   $("rf-qt").value = r.qtStrategy;
   $("rf-radar").value = r.radarStrategy;
@@ -1711,6 +1838,7 @@ function openRuleModal(createNew = false) {
   $("rf-keep-cool").checked = !!r.keepStockCooler;
   $("rf-rm-cool").checked = !!r.removeRedundantCooler;
   $("rf-radar-s5").checked = !!r.radarApplyBelowS5Only;
+  $("rf-large-eng-lowest").checked = r.largeShipEngineLowest !== false;
   $("rf-stealth-dual").checked = !!r.stealthDualMode;
   $("rf-stealth-nav").checked = !!r.stealthNavLowPower;
   state.editPrio = [...(r.powerPriority || ["shields", "weapons", "cooling", "engines", "radar"])];
@@ -1727,6 +1855,7 @@ function saveRuleFromModal() {
   delete r.sourceMode;
   r.weaponStrategy = $("rf-weapon").value;
   r.weaponTypePref = $("rf-weapon-type").value || "any";
+  r.nonPilotWeaponStrategy = $("rf-non-pilot-weapon").value || "remove_all";
   r.shieldStrategy = $("rf-shield").value;
   r.qtStrategy = $("rf-qt").value;
   r.radarStrategy = $("rf-radar").value;
@@ -1739,6 +1868,7 @@ function saveRuleFromModal() {
   r.keepStockCooler = $("rf-keep-cool").checked;
   r.removeRedundantCooler = $("rf-rm-cool").checked;
   r.radarApplyBelowS5Only = $("rf-radar-s5").checked;
+  r.largeShipEngineLowest = $("rf-large-eng-lowest").checked;
   r.stealthDualMode = $("rf-stealth-dual").checked;
   r.stealthNavLowPower = $("rf-stealth-nav").checked;
   r.powerPriority = [...state.editPrio];
@@ -1929,7 +2059,14 @@ async function init() {
     $("btn-swap-remove").onclick = () => {
       const s = state.slots.find((x) => x.id === state.swapSlotId);
       if (!s) return;
-      s.removed = true;
+      const applyAll = s.category === "WeaponGun" && $("swap-apply-all").checked;
+      const targets = applyAll
+        ? state.slots.filter((x) => x.category === "WeaponGun" && x.control === s.control && x.size === s.size && x.editable)
+        : [s];
+      for (const t of targets) {
+        t.removed = true;
+        if (t.category === "WeaponGun") t.item = null;
+      }
       state.buildMode = "custom";
       state.manualPips = null;
       $("swap-modal-backdrop").classList.add("hidden");

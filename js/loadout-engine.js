@@ -48,12 +48,16 @@ export function extractShipSlots(ship, itemMaps) {
       const nodeCompatTypes = toArr(n.compatTypes);
 
       if (tp.startsWith("WeaponGun")) {
-        const isTurret = !!parentLabel;
-        const wIdx = slots.filter((s) => s.category === "WeaponGun" && (isTurret ? s.label.startsWith(parentLabel) : s.label.startsWith("主武器"))).length + 1;
+        const control = n.control || (parentLabel === "砲塔" ? "manned" : "pilot");
+        const prefix = control === "pdc"
+          ? "PDC 防禦砲"
+          : (control === "manned" ? "有人砲塔" : (control === "remote" ? "遙控砲塔" : "主武器"));
+        const wIdx = slots.filter((s) => s.category === "WeaponGun" && s.control === control).length + 1;
         slots.push({
           id: `slot_${idx++}`,
           category: "WeaponGun",
-          label: isTurret ? `${parentLabel}武器 #${wIdx}` : `主武器 #${wIdx}`,
+          control,
+          label: `${prefix} #${wIdx}`,
           port: n.port,
           size,
           editable: nodeEditable,
@@ -331,7 +335,36 @@ export function autoBuildShip(ship, itemMaps, rule) {
     return cands[0] || null;
   };
 
-  const wpnSlots = slots.filter((s) => s.category === "WeaponGun" && s.editable);
+  // Handle non-pilot turret weapons first (PDC always stays stock)
+  // If the ship has NO pilot-controlled weapons (e.g. Hammerhead, Polaris, Idris-P),
+  // "remove_all" automatically falls back to "follow_main" so the ship isn't left unarmed.
+  const nonPilotMode = rule.nonPilotWeaponStrategy || "remove_all";
+  const isNonPilotTurret = (s) => s.control === "manned" || s.control === "remote" || s.control === "turret";
+  const allEditableWpns = slots.filter((s) => s.category === "WeaponGun" && s.editable);
+  const hasPilotWeapon = slots.some((s) => s.category === "WeaponGun" && s.control === "pilot");
+  const effectiveNonPilotMode = (nonPilotMode === "remove_all" && !hasPilotWeapon)
+    ? "follow_main"
+    : nonPilotMode;
+  for (const s of allEditableWpns) {
+    if (s.control === "pdc") {
+      s.removed = false;
+      s.item = s.stockItem;
+    } else if (isNonPilotTurret(s)) {
+      if (effectiveNonPilotMode === "remove_all") {
+        s.removed = true;
+        s.item = null;
+      } else {
+        s.removed = false;
+        s.item = s.stockItem;
+      }
+    } else {
+      s.removed = false;
+    }
+  }
+
+  const wpnSlots = allEditableWpns.filter((s) =>
+    s.control === "pilot" || (isNonPilotTurret(s) && effectiveNonPilotMode === "follow_main")
+  );
   if (rule.weaponStrategy !== "keep_stock" && wpnSlots.length) {
     if (rule.weaponStrategy === "all_ballistic") {
       for (const s of wpnSlots) {
@@ -518,19 +551,20 @@ export function autoBuildShip(ship, itemMaps, rule) {
     }
   }
 
-  // 6. Radar
+  // 6. Radar (initial pass before PP sizing; S5+ / max_aim re-optimized after PP is finalized)
   const radarSlots = slots.filter((s) => s.category === "Radar" && s.editable);
+  const shipSize = Number(ship.size || 2);
+  const useMaxAimRemaining = rule.radarStrategy === "max_aim" || (rule.radarApplyBelowS5Only && shipSize >= 5);
   if (radarSlots.length && rule.radarStrategy !== "keep_stock") {
-    const shipSize = Number(ship.size || 2);
     for (const s of radarSlots) {
       const cands = getCandidatesForSlot("Radar", s.size, itemMaps, src, s, ship, false);
       if (!cands.length) continue;
       if (rule.radarStrategy === "lowest_em") {
         cands.sort((a, b) => (Math.ceil(a.pwrMin || 1) - Math.ceil(b.pwrMin || 1)) || (a.emMin || 9999) - (b.emMin || 9999) || (b.radar?.AimAssist?.DistanceMaxAssignment || 0) - (a.radar?.AimAssist?.DistanceMaxAssignment || 0));
         if (cands[0]) s.item = cands[0];
-      } else if (rule.radarStrategy === "max_aim" || (rule.radarApplyBelowS5Only && shipSize >= 5)) {
-        cands.sort((a, b) => (b.radar?.AimAssist?.DistanceMaxAssignment || 0) - (a.radar?.AimAssist?.DistanceMaxAssignment || 0));
-        if (cands[0]) s.item = cands[0];
+      } else if (useMaxAimRemaining) {
+        const bestR = findBestRadarForSlot(ship, slots, s, itemMaps, rule, src);
+        if (bestR?.item) s.item = bestR.item;
       } else {
         // low_pip_high_aim: check if power is tight (Engines < max); if tight, pick MinPwr=1 with highest AimAssist; else lowest MaxPwr with highest AimAssist
         const prelim = simulatePower(ship, slots, itemMaps, rule, "scm");
@@ -578,7 +612,103 @@ export function autoBuildShip(ship, itemMaps, rule) {
     }
   }
 
+  // 8. Final pass: re-optimize Radar for max actual Aim-Assist under finalized Power Plant remaining pips
+  if (radarSlots.length && rule.radarStrategy !== "keep_stock" && useMaxAimRemaining) {
+    for (const s of radarSlots) {
+      const bestR = findBestRadarForSlot(ship, slots, s, itemMaps, rule, src);
+      if (bestR?.item) s.item = bestR.item;
+    }
+  }
+
   return slots;
+}
+
+// Find the Radar that achieves the highest ACTUAL Aim-Assist under the ship's real remaining power pips
+export function findBestRadarForSlot(ship, slots, radarSlot, itemMaps, rule, allowedSources = null) {
+  if (!ship || !radarSlot || !radarSlot.editable) return null;
+  const src = allowedSources || rule?.allowedSources || ["shop"];
+  const cands = getCandidatesForSlot("Radar", radarSlot.size, itemMaps, src, radarSlot, ship, false);
+  if (!cands.length) return null;
+
+  const origItem = radarSlot.item;
+  const origRemoved = radarSlot.removed;
+  let best = null;
+  for (const cand of cands) {
+    radarSlot.item = cand;
+    radarSlot.removed = false;
+    const sim = simulatePower(ship, slots, itemMaps, rule, "scm");
+    const rec = {
+      item: cand,
+      aim: sim.aimAssist || 0,
+      deficit: sim.coreDeficit || 0,
+      eng: sim.pips.engines || 0,
+      rPips: sim.pips.radar || 0,
+      price: cand.minPrice || 0
+    };
+    if (!best) {
+      best = rec;
+    } else {
+      const cmp =
+        (rec.aim - best.aim) ||
+        (best.deficit - rec.deficit) ||
+        (rec.eng - best.eng) ||
+        (best.rPips - rec.rPips) ||
+        (best.price - rec.price);
+      if (cmp > 0) best = rec;
+    }
+  }
+  radarSlot.item = origItem;
+  radarSlot.removed = origRemoved;
+  return best;
+}
+
+// Find the Cooler that meets >= 100% cooling demand with the LEAST cooling pips used (and lowest EM/price tie-break)
+export function findBestCoolerForSlot(ship, slots, targetSlots, itemMaps, rule, allowedSources = null) {
+  const list = Array.isArray(targetSlots) ? targetSlots : [targetSlots];
+  const ref = list[0];
+  if (!ship || !ref || !ref.editable) return null;
+  const src = allowedSources || rule?.allowedSources || ["shop"];
+  const cands = getCandidatesForSlot("Cooler", ref.size, itemMaps, src, ref, ship, false);
+  if (!cands.length) return null;
+
+  const origState = list.map((s) => ({ s, item: s.item, removed: s.removed }));
+  let best = null;
+  for (const cand of cands) {
+    for (const s of list) {
+      s.item = cand;
+      s.removed = false;
+    }
+    const sim = simulatePower(ship, slots, itemMaps, rule, "scm");
+    const meets = sim.coolingPct >= 100 ? 1 : 0;
+    const isStock = ref.stockItem && cand.className === ref.stockItem.className ? 1 : 0;
+    const rec = {
+      item: cand,
+      meets,
+      coolPct: sim.coolingPct || 0,
+      coolPips: sim.pips.cooling || 0,
+      em: sim.estEm || 0,
+      coolGen: Number(cand.coolGen) || 0,
+      isStock,
+      price: cand.minPrice || 0
+    };
+    if (!best) {
+      best = rec;
+    } else {
+      const cmp =
+        (rec.meets - best.meets) ||
+        (rec.meets ? (best.coolPips - rec.coolPips) : (rec.coolPct - best.coolPct)) ||
+        (best.em - rec.em) ||
+        (rec.coolGen - best.coolGen) ||
+        (rec.isStock - best.isStock) ||
+        (best.price - rec.price);
+      if (cmp > 0) best = rec;
+    }
+  }
+  for (const o of origState) {
+    o.s.item = o.item;
+    o.s.removed = o.removed;
+  }
+  return best;
 }
 
 // Simulate Power Management (SCM / NAV / Sneak SCM / Sneak NAV)
@@ -619,42 +749,148 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const maxLife = 1;
 
   const max = { life: maxLife, shields: maxShd, weapons: maxWpn, cooling: maxCool, engines: maxEng, quantum: maxQt, radar: maxRadar };
-  let pips = { life: 0, shields: 0, weapons: 0, cooling: 0, engines: 0, quantum: 0, radar: 0 };
 
+  const buildPipBlocks = (slotList, maxPips, activeCount = null) => {
+    const total = Math.max(0, Math.round(Number(maxPips) || 0));
+    if (total <= 0) return [];
+    const usedSlots = activeCount != null ? slotList.slice(0, Math.max(1, activeCount)) : slotList;
+    const blocks = [];
+    let sum = 0;
+    for (const s of usedSlots) {
+      const mn = Math.ceil(Number(s?.item?.pwrMin) || 0);
+      if (mn > 1 && sum + mn <= total) {
+        blocks.push(mn);
+        sum += mn;
+      }
+    }
+    while (sum < total) {
+      blocks.push(1);
+      sum += 1;
+    }
+    return blocks;
+  };
+  const activeShdCount = shdScale < 1 ? Math.max(1, Math.round(shdSlots.length * shdScale)) : shdSlots.length;
+  const coolerCols = coolSlots.map((s, idx) => {
+    const cMax = Math.max(1, Number(s.item.pwrMax) || 1);
+    const cMin = Math.min(cMax, Math.max(1, Math.ceil(Number(s.item.pwrMin) || 1)));
+    return {
+      key: `cool_${idx}`,
+      idx,
+      slot: s,
+      max: cMax,
+      min: cMin,
+      coolGen: Number(s.item.coolGen) || 0,
+      blocks: buildPipBlocks([s], cMax),
+      pips: 0
+    };
+  });
+  const pipBlocks = {
+    weapons: buildPipBlocks([], maxWpn),
+    engines: buildPipBlocks([], maxEng),
+    shields: buildPipBlocks(shdSlots, maxShd, activeShdCount),
+    quantum: buildPipBlocks(qdSlots, maxQt),
+    radar: buildPipBlocks(radarSlots, maxRadar),
+    life: buildPipBlocks([], maxLife),
+    cooling: buildPipBlocks(coolSlots, maxCool)
+  };
+  for (const cc of coolerCols) {
+    pipBlocks[cc.key] = cc.blocks;
+    max[cc.key] = cc.max;
+  }
+  const minCool = coolerCols[0]?.min || 0;
+  let pips = { life: 0, shields: 0, weapons: 0, cooling: 0, engines: 0, quantum: 0, radar: 0 };
+  for (const cc of coolerCols) pips[cc.key] = 0;
+
+  // Allocate minimum sufficient pips across individual coolers to meet targetDemand (respecting each cooler's pwrMin)
+  const allocateCoolers = (targetDemand, rem) => {
+    let left = rem;
+    let gen = 0;
+    for (const cc of coolerCols) {
+      if (gen >= targetDemand && (gen > 0 || targetDemand <= 0)) break;
+      if (left < cc.min) continue;
+      cc.pips = cc.min;
+      left -= cc.min;
+      gen += cc.coolGen * (cc.pips / cc.max);
+      while (gen < targetDemand && cc.pips < cc.max && left > 0) {
+        cc.pips += 1;
+        left -= 1;
+        gen += cc.coolGen / cc.max;
+      }
+    }
+    let totalCoolPips = 0;
+    for (const cc of coolerCols) {
+      pips[cc.key] = cc.pips;
+      totalCoolPips += cc.pips;
+    }
+    pips.cooling = totalCoolPips;
+    return rem - left;
+  };
+
+  const ppCoolDemand = actPwrRaw > 0 ? actPwrRaw : totalGen;
   if (manualPips) {
     pips = { ...pips, ...manualPips };
+    let sumCool = 0;
+    for (const cc of coolerCols) {
+      cc.pips = Math.max(0, Math.min(cc.max, Number(pips[cc.key]) || 0));
+      pips[cc.key] = cc.pips;
+      sumCool += cc.pips;
+    }
+    pips.cooling = sumCool;
   } else if (mode === "sneak_scm") {
+    let rem = totalGen;
     pips.life = 0;
     pips.shields = 0;
     pips.weapons = 0;
     pips.quantum = 0;
-    pips.engines = 1;
-    pips.radar = minRadar;
-    pips.cooling = Math.min(1, maxCool);
+    pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
+    pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
+    const sneakScmCoolTarget = Math.max(1, ppCoolDemand + pips.radar);
+    allocateCoolers(sneakScmCoolTarget, rem);
   } else if (mode === "sneak_nav") {
+    let rem = totalGen;
     pips.life = 0;
     pips.shields = 0;
     pips.weapons = 0;
-    pips.engines = 1;
-    pips.radar = minRadar;
-    pips.quantum = Math.min(maxQt, Math.max(0, totalGen - pips.engines - pips.radar - 1));
-    pips.cooling = Math.min(1, maxCool);
+    pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
+    pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
+    pips.quantum = Math.min(maxQt, rem); rem -= pips.quantum;
+    const sneakNavCoolTarget = Math.max(1, ppCoolDemand + pips.quantum + pips.radar);
+    allocateCoolers(sneakNavCoolTarget, rem);
   } else if (mode === "nav") {
     let rem = totalGen;
     pips.life = Math.min(rule.lifeSupportPips ?? 1, rem); rem -= pips.life;
     pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
+    pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
     pips.quantum = Math.min(maxQt, rem); rem -= pips.quantum;
-    pips.cooling = Math.min(Math.max(1, maxCool - 1), rem); rem -= pips.cooling;
-    pips.engines = Math.min(maxEng, rem); rem -= pips.engines;
+    const navCoolTarget = Math.max(1, ppCoolDemand + pips.quantum + pips.radar + pips.life);
+    const coolUsed = allocateCoolers(navCoolTarget, rem);
+    rem -= coolUsed;
+    const extraEng = Math.min(maxEng - pips.engines, rem);
+    pips.engines += extraEng; rem -= extraEng;
   } else {
-    // SCM Combat Priority Order: Life fixed -> minRadar online -> user priority array -> radar spare
+    // SCM Combat Priority Order: Life fixed -> minRadar online -> min 1 Engine -> user priority array -> radar spare
     let rem = totalGen;
     pips.life = Math.min(rule.lifeSupportPips ?? 1, rem); rem -= pips.life;
     pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
-    for (const k of rule.powerPriority || ["shields", "weapons", "cooling", "engines", "radar"]) {
+    pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
+    const isLargeShipEngLowest = (rule.largeShipEngineLowest !== false) && Number(ship.size || 0) >= 5;
+    const basePrio = rule.powerPriority || ["shields", "weapons", "cooling", "engines", "radar"];
+    const effPrio = isLargeShipEngLowest
+      ? [...basePrio.filter((x) => x !== "engines"), "engines"]
+      : basePrio;
+    for (const k of effPrio) {
       if (k === "radar") {
         const extra = Math.min(maxRadar - pips.radar, rem);
         if (extra > 0) { pips.radar += extra; rem -= extra; }
+      } else if (k === "engines") {
+        const extra = Math.min(maxEng - pips.engines, rem);
+        if (extra > 0) { pips.engines += extra; rem -= extra; }
+      } else if (k === "cooling") {
+        // Only allocate minimum cooling needed for >= 100% cooling capacity (keep spare coolers OFF if unnecessary)
+        const radarCoolEst = isLargeShipEngLowest ? maxRadar : minRadar;
+        const estTarget = Math.max(1, ppCoolDemand + maxShd + radarCoolEst + pips.life);
+        const coolUsed = allocateCoolers(estTarget, rem);
+        rem -= coolUsed;
       } else {
         const take = Math.min(max[k] || 0, rem);
         pips[k] = take;
@@ -665,15 +901,16 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
 
   const used = pips.life + pips.shields + pips.weapons + pips.cooling + pips.engines + pips.quantum + pips.radar;
   const spare = totalGen - used;
-  const coreDeficit = mode === "scm" ? (maxShd - pips.shields) + (maxWpn - pips.weapons) + (maxCool - pips.cooling) : 0;
 
-  // Cooling capacity %
-  const coolGenTotal = coolSlots.reduce((a, s) => {
-    const frac = maxCool > 0 ? Math.min(1, pips.cooling / maxCool) : 0;
-    return a + (Number(s.item.coolGen) || 0) * frac;
+  // Cooling capacity % (per-cooler exact generation)
+  const coolGenTotal = coolerCols.reduce((a, cc) => {
+    const frac = cc.max > 0 ? Math.min(1, cc.pips / cc.max) : 0;
+    return a + cc.coolGen * frac;
   }, 0);
-  const coolDemand = Math.max(1, used + pips.shields + pips.radar + pips.life);
+  const coolDemand = Math.max(1, ppCoolDemand + pips.shields + pips.radar + pips.life + pips.quantum);
   const coolingPct = Math.round((coolGenTotal / coolDemand) * 100);
+  const coolDeficit = coolGenTotal < coolDemand ? 1 : 0;
+  const coreDeficit = mode === "scm" ? (maxShd - pips.shields) + (maxWpn - pips.weapons) + coolDeficit : 0;
 
   // Aim assist estimate
   const aMin = Number(radarItem?.radar?.AimAssist?.DistanceMinAssignment || 1000);
@@ -706,9 +943,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     const eMax = Number(s.item.emMax) || 0;
     return a + eMin + (eMax - eMin) * loadFrac;
   }, 0);
-  const coolEm = coolSlots.length && pips.cooling > 0
-    ? coolSlots.reduce((a, s) => a + calcItemEm(s.item, pips.cooling / coolSlots.length, Number(s.item.pwrMax) || 1), 0)
-    : 0;
+  const coolEm = coolerCols.reduce((a, cc) => a + calcItemEm(cc.slot.item, cc.pips, cc.max), 0);
   const radarEm = radarItem && pips.radar > 0 ? calcItemEm(radarItem, pips.radar, maxRadar) : 0;
   const shdEm = shdSlots.length && pips.shields > 0
     ? shdSlots.reduce((a, s) => a + calcItemEm(s.item, (pips.shields / Math.max(1, shdScale)) / shdSlots.length, Number(s.item.pwrMax) || 1), 0) * shdScale
@@ -719,10 +954,21 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const emMult = Number(ship.emMult) || 1;
   const estEm = Math.round((ppEm + coolEm + radarEm + shdEm + qtEm + wpnEm + lifeEm) * emMult);
 
+  // Exact Star Citizen 4.x / Erkul idle IR formula (Coolers radiate heat proportional to cooling load * Armor.Infrared)
+  const irMult = Number(ship.irMult) || 1;
+  const activeCoolers = coolerCols.filter((cc) => cc.pips > 0 && cc.coolGen > 0);
+  let estIr = 0;
+  if (activeCoolers.length) {
+    const sumMaxCool = activeCoolers.reduce((a, cc) => a + cc.coolGen, 0);
+    const sumIrMax = activeCoolers.reduce((a, cc) => a + (Number(cc.slot?.item?.irMax) || 0), 0);
+    const loadRatio = sumMaxCool > 0 ? Math.min(1, coolDemand / sumMaxCool) : 0;
+    estIr = Math.round(sumIrMax * loadRatio * irMult);
+  }
+
   // Energy weapon capacitor efficiency (matches Erkul: pips.weapons / sum(weapon.pwrMax))
   const wpnEfficiency = wpnRaw > 0 ? Math.min(1, pips.weapons / wpnRaw) : 1;
 
-  return { mode, totalGen, used, spare, coreDeficit, pips, max, minRadar, coolingPct, coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, wpnEfficiency };
+  return { mode, totalGen, used, spare, coreDeficit, pips, max, pipBlocks, coolerCols, minRadar, coolingPct, coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, estIr, wpnEfficiency };
 }
 
 export function computeWeaponCapStats(item, wpnEfficiency = 1) {

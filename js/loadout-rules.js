@@ -75,7 +75,8 @@ export const DEFAULT_PRESETS = [
     description: "全能量優先，電容效率低於 95% 時自動混搭實彈（大槽優先、兩兩一組），適合 VLRT–ERT 賞金任務。",
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95", // energy_hybrid_95 | all_energy | all_ballistic | keep_stock
-    weaponTypePref: "any", // any | cannon | rapid
+    weaponTypePref: "any", // any | cannon | rapid | charged
+    nonPilotWeaponStrategy: "remove_all", // remove_all | keep_stock | follow_main
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -86,6 +87,7 @@ export const DEFAULT_PRESETS = [
     removeRedundantCooler: true,
     radarStrategy: "low_pip_high_aim", // low_pip_high_aim | lowest_em | max_aim | keep_stock
     radarApplyBelowS5Only: true,
+    largeShipEngineLowest: true,
     powerPriority: ["shields", "weapons", "cooling", "engines", "radar"],
     lifeSupportPips: 1,
     stealthDualMode: false,
@@ -101,6 +103,7 @@ export const DEFAULT_PRESETS = [
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95",
     weaponTypePref: "rapid",
+    nonPilotWeaponStrategy: "remove_all",
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -111,6 +114,7 @@ export const DEFAULT_PRESETS = [
     removeRedundantCooler: true,
     radarStrategy: "low_pip_high_aim",
     radarApplyBelowS5Only: true,
+    largeShipEngineLowest: true,
     powerPriority: ["shields", "weapons", "cooling", "engines", "radar"],
     lifeSupportPips: 1,
     stealthDualMode: false,
@@ -125,6 +129,7 @@ export const DEFAULT_PRESETS = [
     description: "潛行關閉武/盾/維生（引1/雷1/冷1）追求最低 EM；不限隱匿類護盾，開全電仍滿足自衛電力；潛行 NAV 亦壓低至引1/雷1/維0。",
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95",
+    nonPilotWeaponStrategy: "remove_all",
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -135,6 +140,7 @@ export const DEFAULT_PRESETS = [
     removeRedundantCooler: true,
     radarStrategy: "lowest_em",
     radarApplyBelowS5Only: false,
+    largeShipEngineLowest: true,
     powerPriority: ["shields", "weapons", "cooling", "engines", "radar"],
     lifeSupportPips: 1,
     stealthDualMode: true,
@@ -149,6 +155,7 @@ export const DEFAULT_PRESETS = [
     description: "最速／長航程躍遷優先，搭配高血量防搶護盾，減少跑點與花費。",
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95",
+    nonPilotWeaponStrategy: "remove_all",
     matchVelocity: true,
     largestMissileRack: false,
     emMissilesS1S3: true,
@@ -159,6 +166,7 @@ export const DEFAULT_PRESETS = [
     removeRedundantCooler: true,
     radarStrategy: "low_pip_high_aim",
     radarApplyBelowS5Only: true,
+    largeShipEngineLowest: true,
     powerPriority: ["shields", "cooling", "engines", "weapons", "radar"],
     lifeSupportPips: 1,
     stealthDualMode: false,
@@ -208,6 +216,10 @@ export function loadRules() {
         name: (p.id === "stealth" && p.builtin && p.name === "雙模式隱匿 Stealth") ? "隱匿 Stealth" : (p.name || DEFAULT_PRESETS[0].name),
         weaponStrategy: ws,
         weaponTypePref: wt,
+        nonPilotWeaponStrategy: ["remove_all", "keep_stock", "follow_main"].includes(p.nonPilotWeaponStrategy)
+          ? p.nonPilotWeaponStrategy
+          : "remove_all",
+        largeShipEngineLowest: p.largeShipEngineLowest !== false,
         allowedSources: normalizeAllowedSources(p.allowedSources || p.sourceMode),
         powerPriority: Array.isArray(p.powerPriority) && p.powerPriority.length === 5
           ? p.powerPriority

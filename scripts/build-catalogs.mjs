@@ -207,6 +207,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       coolGen,
       emMin,
       emMax,
+      irMax: Number(rn?.States?.[0]?.Signature?.IR) || 0,
       buyable: shops.length > 0,
       minPrice,
       shops
@@ -296,12 +297,65 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
     }
     return out;
   };
-  function filterPorts(nodes) {
+  const PILOT_SLAVED_OVERRIDES = new Set([
+    "glsn_shiv::hardpoint_turret"
+  ]);
+  function buildControlContext(s) {
+    const mpMap = new Map();
+    const mps = Array.isArray(s.MountingPositions) ? s.MountingPositions : (s.MountingPositions ? [s.MountingPositions] : []);
+    for (const mp of mps) {
+      if (!mp?.HardpointName) continue;
+      mpMap.set(String(mp.HardpointName).toLowerCase(), mp);
+    }
+    const manned = new Set();
+    for (const t of (Array.isArray(s.MannedTurrets) ? s.MannedTurrets : (s.MannedTurrets ? [s.MannedTurrets] : []))) {
+      if (t?.HardpointName) manned.add(String(t.HardpointName).toLowerCase());
+    }
+    const remote = new Set();
+    for (const t of (Array.isArray(s.RemoteTurrets) ? s.RemoteTurrets : (s.RemoteTurrets ? [s.RemoteTurrets] : []))) {
+      if (t?.HardpointName) remote.add(String(t.HardpointName).toLowerCase());
+    }
+    const crewStations = Number(s.Seating?.CrewStations) || Number(s.Seats) || 0;
+    return { shipCls: String(s.ClassName || "").toLowerCase(), mpMap, manned, remote, isSingleSeat: crewStations <= 1 };
+  }
+  function filterPorts(nodes, ctrlCtx, curCtrl = "pilot") {
     const out = [];
     for (const n of nodes || []) {
       const tp = String(n.Type || "");
+      const hp = String(n.HardpointName || "").toLowerCase();
+      const pt = normTags(n.PortTags);
+      let nextCtrl = curCtrl;
+      if (tp === "Turret.PDCTurret" || /pdc/i.test(hp) || pt.some((t) => /^pdc$/i.test(t))) {
+        nextCtrl = "pdc";
+      } else if (PILOT_SLAVED_OVERRIDES.has(`${ctrlCtx.shipCls}::${hp}`)) {
+        nextCtrl = "pilot";
+      } else if (ctrlCtx.mpMap.has(hp)) {
+        const mp = ctrlCtx.mpMap.get(hp);
+        const role = String(mp.TurretRole || "");
+        const mt = String(mp.MountType || "");
+        const ops = Array.isArray(mp.OperatingStations) ? mp.OperatingStations : (mp.OperatingStations ? [mp.OperatingStations] : []);
+        const hasPilotOp = ops.some((o) => o?.Kind === "Pilot");
+        const hasCrewOp = ops.some((o) => o?.Kind === "Crew");
+        const hasInTurret = ops.some((o) => o?.Kind === "InTurret");
+        if (role === "Pdc") nextCtrl = "pdc";
+        else if (role === "Manned" || hasInTurret || /door/i.test(hp)) nextCtrl = "manned";
+        else if (mt === "Gimbal" || mt === "Fixed") nextCtrl = "pilot";
+        else if (mt === "Turret") {
+          if (hasPilotOp) nextCtrl = "pilot";
+          else if (hasCrewOp) nextCtrl = "remote";
+          else if (ctrlCtx.isSingleSeat || /pilot/i.test(hp) || tp === "Turret.BallTurret" || tp === "Turret.CanardTurret" || tp === "Turret.NoseMounted") {
+            nextCtrl = "pilot";
+          } else {
+            nextCtrl = "remote";
+          }
+        }
+      } else if (!ctrlCtx.isSingleSeat) {
+        if (tp === "Turret.CanardTurret" || tp === "Turret.NoseMounted") nextCtrl = "pilot";
+        else if (ctrlCtx.manned.has(hp) || tp === "TurretBase.MannedTurret" || /door/i.test(hp)) nextCtrl = "manned";
+        else if (ctrlCtx.remote.has(hp)) nextCtrl = /pilot/i.test(hp) ? "pilot" : "remote";
+      }
       const keep = keepPortRe.test(tp);
-      const ch = n.Loadout?.length && !skipPortRe.test(tp) ? filterPorts(n.Loadout) : [];
+      const ch = n.Loadout?.length && !skipPortRe.test(tp) ? filterPorts(n.Loadout, ctrlCtx, nextCtrl) : [];
       if (keep) {
         const o = {
           port: n.HardpointName,
@@ -313,7 +367,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
           editable: n.Editable !== false,
           editableChildren: n.EditableChildren !== false
         };
-        const pt = normTags(n.PortTags);
+        if (tp.startsWith("WeaponGun.")) o.control = nextCtrl;
         const rt = normTags(n.RequiredTags);
         const ct = normCompat(n.CompatibleTypes);
         if (pt.length) o.portTags = pt;
@@ -353,10 +407,19 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
   for (const s of shipsRaw) {
     if (!s.Name) continue;
     if (SHIP_EXCLUDE_NAME_RE.test(s.Name) || SHIP_EXCLUDE_CLASS_RE.test(s.ClassName || "")) continue;
-    const lp = filterPorts(s.Loadout);
+    const lp = filterPorts(s.Loadout, buildControlContext(s), "pilot");
     if (!lp.length) continue;
     const shipPortTags = normTags(s.PortTags);
     const emMult = Number(s.Armor?.SignalMultipliers?.Electromagnetic) || 1;
+    const irMult = Number(s.Armor?.SignalMultipliers?.Infrared) || 1;
+    const csMult = Number(s.Armor?.SignalMultipliers?.CrossSection) || 1;
+    const cs = s.CrossSection
+      ? [
+          Math.round((Number(s.CrossSection.X) || 0) * csMult),
+          Math.round((Number(s.CrossSection.Y) || 0) * csMult),
+          Math.round((Number(s.CrossSection.Z) || 0) * csMult)
+        ]
+      : [0, 0, 0];
     const rawLifeEm = Number(s.Emission?.EmGroupsShields?.LifeSupportGenerator) || 0;
     const lifeEm = rawLifeEm > 0 ? Math.round(rawLifeEm / emMult) : 0;
     const wpnPoolMax = Number(s.PowerPools?.WeaponGun?.Size) || 0;
@@ -370,6 +433,8 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       cargo: s.Cargo,
       isVehicle: !!s.IsVehicle,
       emMult,
+      irMult,
+      cs,
       lifeEm,
       wpnPoolMax,
       qtFuel: s.QuantumTravel?.FuelCapacity || 0,

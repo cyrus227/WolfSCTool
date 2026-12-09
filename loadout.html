@@ -132,9 +132,9 @@
       <div class="lo-col">
         <section class="card panel-card">
           <div class="panel-header">
-            <div>
-              <h2 class="panel-title">Power Management 模擬器</h2>
-              <div id="pwr-priority-sub" class="meta-sub">優先序：維生(1) → 護盾 → 武器 → 冷卻 → 引擎 → 雷達</div>
+            <div class="pwr-head-title">
+              <h2 class="panel-title">Power Management</h2>
+              <span id="pwr-total-val" class="pwr-total-pill" title="已分配 / 總電力">0 / 0</span>
             </div>
             <button id="btn-pwr-auto" class="btn btn-secondary btn-sm">Auto 重算</button>
           </div>
@@ -152,27 +152,33 @@
 
           <div class="pwr-summary-grid">
             <div class="pwr-mini">
-              <div class="pwr-mini-label">已分配 / 總電力</div>
-              <div class="pwr-mini-val" id="pwr-total-val">0 / 0</div>
-            </div>
-            <div class="pwr-mini">
               <div class="pwr-mini-label">預估散熱容量</div>
               <div class="pwr-mini-val" id="pwr-cool-val">--%</div>
             </div>
-            <div class="pwr-mini">
-              <div class="pwr-mini-label">預估 EM / Aim</div>
-              <div class="pwr-mini-val" id="pwr-em-val">--</div>
+            <div class="pwr-mini" title="艦船三軸截面積（X / Y / Z，單位 m）">
+              <div class="pwr-mini-label">截面積 CS (X/Y/Z)</div>
+              <div class="pwr-mini-val pwr-mini-val-sm" id="pwr-cs-val">--</div>
+            </div>
+            <div class="pwr-mini" title="預估電磁訊號 (EM) / 紅外線訊號 (IR)">
+              <div class="pwr-mini-label">預估 EM / IR</div>
+              <div class="pwr-mini-val pwr-mini-val-sm" id="pwr-em-val">--</div>
             </div>
           </div>
-          <div id="pwr-wpn-eff-box" class="erkul-eff-panel hidden">
-            <div class="erkul-eff-head">
-              <span class="erkul-eff-label">能量武器電容效率</span>
-              <span id="pwr-wpn-eff-text" class="erkul-eff-val">100% efficiency</span>
+          <div class="pwr-eff-aim-row">
+            <div id="pwr-wpn-eff-box" class="erkul-eff-panel hidden">
+              <div class="erkul-eff-head">
+                <span class="erkul-eff-label">能量武器電容效率</span>
+                <span id="pwr-wpn-eff-text" class="erkul-eff-val">100% efficiency</span>
+              </div>
+              <div class="erkul-eff-track">
+                <div id="pwr-wpn-eff-fill" class="erkul-eff-fill is-high" style="width:100%;"></div>
+              </div>
+              <div id="pwr-wpn-eff-sub" class="erkul-eff-sub"></div>
             </div>
-            <div class="erkul-eff-track">
-              <div id="pwr-wpn-eff-fill" class="erkul-eff-fill is-high" style="width:100%;"></div>
+            <div id="pwr-aim-card" class="pwr-mini pwr-aim-card">
+              <div class="pwr-mini-label">預估 Aim-Assist</div>
+              <div class="pwr-mini-val" id="pwr-aim-val">-- m</div>
             </div>
-            <div id="pwr-wpn-eff-sub" class="erkul-eff-sub"></div>
           </div>
           <div id="pwr-verdict-box" class="meta-sub" style="margin-top:10px;"></div>
         </section>
@@ -439,6 +445,14 @@
             </select>
           </div>
           <div class="rule-field">
+            <label>非駕駛員武器（砲塔）策略</label>
+            <select id="rf-non-pilot-weapon" class="select-input">
+              <option value="remove_all">全部移除（有駕駛員武器時；無則跟隨主武器策略，預設）</option>
+              <option value="keep_stock">保留原廠砲塔武器</option>
+              <option value="follow_main">跟隨主武器策略</option>
+            </select>
+          </div>
+          <div class="rule-field">
             <label>護盾策略</label>
             <select id="rf-shield" class="select-input">
               <option value="high_hp_eff">高血量高效率（兼顧省電）</option>
@@ -487,12 +501,13 @@
             <label class="rule-check"><input id="rf-keep-pp" type="checkbox" /> 發電廠夠用就保留原廠（不硬追最高）</label>
             <label class="rule-check"><input id="rf-keep-cool" type="checkbox" /> 冷卻器夠用就保留原廠</label>
             <label class="rule-check"><input id="rf-rm-cool" type="checkbox" /> 雙冷卻器單顆夠用時自動拆除第 2 顆</label>
-            <label class="rule-check" title="大型艦船（S5 以上）電力充裕，勾選後會自動忽略省電策略、改裝 Aim-Assist 最遠的雷達；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船改裝最遠 Aim-Assist（僅 S5 以下省電）</label>
+            <label class="rule-check" title="大型艦船（S5 以上）會依目前配裝的剩餘電力模擬所有候選雷達，自動挑選實際 Aim-Assist 最遠的型號；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船依剩餘電力選最遠 Aim-Assist（僅 S5 以下省電）</label>
           </div>
           <div class="rule-field">
             <label>SCM 電力分配優先序（由高到低）</label>
             <div id="rf-prio-list" class="prio-list"></div>
-            <label class="rule-check" style="margin-top:8px;"><input id="rf-stealth-dual" type="checkbox" /> 啟用雙模式隱匿（潛行關閉武/盾/維生）</label>
+            <label class="rule-check" style="margin-top:8px;" title="S5 以上大型艦船引擎仍保底 1 格，剩餘電力會優先分配給雷達等其他系統，最後才給引擎。"><input id="rf-large-eng-lowest" type="checkbox" /> S5 以上大型艦將引擎設為最低順位（保底 1 格）</label>
+            <label class="rule-check"><input id="rf-stealth-dual" type="checkbox" /> 啟用雙模式隱匿（潛行關閉武/盾/維生）</label>
             <label class="rule-check"><input id="rf-stealth-nav" type="checkbox" /> 潛行 NAV：引擎 1 / 雷達 1 / 維生 0</label>
           </div>
         </div>
