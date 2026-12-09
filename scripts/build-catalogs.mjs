@@ -340,12 +340,21 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       if (n.children?.length) collectStock(n.children, shipName);
     }
   }
+  const SHIP_EXCLUDE_NAME_RE = /\b(wikelo|PYAM\s+Exec|BIS\d*|Best\s+In\s+Show|CitizenCon|Showdown)\b/i;
+  const SHIP_EXCLUDE_CLASS_RE = /_(Collector|Exec_(Military|Stealth)|BIS\d*|Showdown|CitizenCon\d*|TEMP|Display|Boarded|FW_\d+|TSG|Plat|Tier_\d+|BALLISTIC)(_|$)/i;
+  const shipCanonScore = (rec) => {
+    let sc = 0;
+    if (/_GS$/i.test(rec.className || "")) sc += 20;
+    sc += Math.min(20, (rec.loadout?.length || 0) * 0.5);
+    sc -= (rec.className || "").length * 0.1;
+    return sc;
+  };
+  const dedupShipsMap = new Map();
   for (const s of shipsRaw) {
     if (!s.Name) continue;
-    if (/wikelo/i.test(s.Name) || /_Collector_/i.test(s.ClassName || "")) continue;
+    if (SHIP_EXCLUDE_NAME_RE.test(s.Name) || SHIP_EXCLUDE_CLASS_RE.test(s.ClassName || "")) continue;
     const lp = filterPorts(s.Loadout);
     if (!lp.length) continue;
-    collectStock(lp, s.Name);
     const shipPortTags = normTags(s.PortTags);
     const emMult = Number(s.Armor?.SignalMultipliers?.Electromagnetic) || 1;
     const rawLifeEm = Number(s.Emission?.EmGroupsShields?.LifeSupportGenerator) || 0;
@@ -353,7 +362,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
     const wpnPoolMax = Number(s.PowerPools?.WeaponGun?.Size) || 0;
     const shipRec = {
       className: s.ClassName,
-      name: s.Name,
+      name: String(s.Name).trim().replace(/\s+/g, " "),
       role: s.Role,
       career: s.Career,
       size: s.Size,
@@ -370,6 +379,14 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       loadout: lp
     };
     if (shipPortTags.length) shipRec.portTags = shipPortTags;
+    const key = shipRec.name.toLowerCase();
+    const prev = dedupShipsMap.get(key);
+    if (!prev || shipCanonScore(shipRec) > shipCanonScore(prev)) {
+      dedupShipsMap.set(key, shipRec);
+    }
+  }
+  for (const shipRec of dedupShipsMap.values()) {
+    collectStock(shipRec.loadout, shipRec.name);
     cleanShips.push(shipRec);
   }
 
