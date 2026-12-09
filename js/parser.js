@@ -1,6 +1,6 @@
 import { prettyLocation } from "./locations.js";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 const RX_TS = /^<(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)>/;
 const RX_SESSION = /\[Trace\]\s+@session:\s+'([^']+)'/;
@@ -10,6 +10,12 @@ const RX_DBVER = /<SetDatabaseVersion>\s+Database version:\s+(\S+)/;
 const RX_ENVSESS = /\[Trace\]\s+@env_session:\s+'([^']+)'/;
 const RX_CHAR = /<AccountLoginCharacterStatus_Character>.*?\bname\s+(\S+)/;
 const RX_BP = /<SHUDEvent_OnNotification>\s+Added notification "Received Blueprint:\s*([^"]+?)\s*:?\s*"/;
+const RX_CONTRACT = /<SHUDEvent_OnNotification>\s+Added notification "Contract (Accepted|Complete|Failed|Withdrawn|Abandoned):\s*([^"]+?)\s*:?\s*"/;
+const RX_INJURY = /<SHUDEvent_OnNotification>\s+Added notification "(Minor|Moderate|Severe) Injury Detected\s*-\s*([^-]+?)\s*-\s*Tier\s*(\d)/;
+const RX_CRIME = /<SHUDEvent_OnNotification>\s+Added notification "(CrimeStat Rating Increased|Fine Issued[^"]*|Bounty[^"]*)"/i;
+const RX_JURIS = /<SHUDEvent_OnNotification>\s+Added notification "Entered\s+([^"]+?)\s+Jurisdiction/i;
+const RX_SHIP = /<Vehicle Control Flow>.*?control token for '([^']+)'/;
+const RX_JOINPU = /<Join PU>.*?shard\[([^\]]+)\]/;
 const RX_REQLOC = /<RequestLocationInventory>.*?Location\[([^\]]+)\]/;
 const RX_ATTACH = /<AttachmentReceived>\s+Player\[([^\]]+)\]\s+Attachment\[([^,\]]+),\s*([^,\]]+),\s*([^\]]+)\]\s+Status\[([^\]]+)\]\s+Port\[([^\]]+)\]/;
 const RX_MOVE = /<Add Inventory Management Move>.*?Type\[([^\]]+)\]\s+SourceInventory\[([^\]]+)\]\s+TargetInventory\[([^\]]+)\]\s+ItemClass\[([^\]]+)\]\s+StoredEntity\[([^\]]+)\]/;
@@ -86,6 +92,39 @@ export function mapOfficialCategory(type, subType, fallbackClass) {
   return categorizeItemFallback(fallbackClass);
 }
 
+export function cleanContractTitle(raw) {
+  let s = String(raw || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\[[^\]]*Rep[^\]]*\]/gi, "")
+    .replace(/\[BP\]\*?/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  while (s.endsWith(":") || s.endsWith(" ")) s = s.slice(0, -1).trimEnd();
+  return s;
+}
+
+export function prettyShipName(raw) {
+  if (!raw) return "";
+  let s = String(raw).replace(/_\d+$/, "").replace(/_(GS|Unmanned|Salvage|PU|AI|Rent|Loaner)$/i, "");
+  return s.replace(/_/g, " ").replace(/\s+/g, " ").trim();
+}
+
+export function mapJurisdictionToSystem(juris) {
+  const j = String(juris || "").toLowerCase();
+  if (j.includes("people") || j.includes("nyx") || j.includes("levski") || j.includes("delamar")) return "Nyx";
+  if (j.includes("pyro") || j.includes("rough") || j.includes("headhunter") || j.includes("citizens for prosperity") || j.includes("ungoverned")) return "Pyro";
+  if (j.includes("uee") || j.includes("stanton") || j.includes("hurston") || j.includes("crusader") || j.includes("arccorp") || j.includes("microtech")) return "Stanton";
+  return "";
+}
+
+export function mapShardToRegion(shard) {
+  const s = String(shard || "").toLowerCase();
+  if (s.includes("ape") || s.includes("apse") || s.includes("ap-")) return "亞太 (ASIA / AUS)";
+  if (s.includes("use") || s.includes("usw") || s.includes("us-")) return "美洲 (US)";
+  if (s.includes("euw") || s.includes("euc") || s.includes("eu-")) return "歐洲 (EU)";
+  return "其他區域";
+}
+
 export function prettyItemName(cls) {
   if (!cls) return "";
   return cls
@@ -114,6 +153,15 @@ export async function parseSingleLogFile(file) {
   const itemMap = new Map();
   const bpSeen = new Set();
   const blueprintHits = [];
+  const contracts = [];
+  const shipCounts = {};
+  const systemCounts = { Stanton: 0, Pyro: 0, Nyx: 0 };
+  const injuries = [];
+  const crimes = [];
+  const regionCounts = {};
+  let cleanExit = false;
+  let error30k = 0;
+  let lastCompletedContract = null; // { title, tsMs }
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -167,14 +215,99 @@ export async function parseSingleLogFile(file) {
         const norm = normalizeBlueprintName(clean);
         if (norm && !bpSeen.has(norm)) {
           bpSeen.add(norm);
+          const nowTs = ts || lastTs;
+          const nowMs = Date.parse(nowTs);
+          let droppedByContract = "";
+          if (lastCompletedContract && !isNaN(nowMs) && Math.abs(nowMs - lastCompletedContract.tsMs) <= 60000) {
+            droppedByContract = lastCompletedContract.title;
+          }
           blueprintHits.push({
             name: clean,
             normalizedName: norm,
-            timestampUtc: ts || lastTs,
-            sourceFile: file.name
+            timestampUtc: nowTs,
+            sourceFile: file.name,
+            droppedByContract
           });
         }
       }
+      continue;
+    }
+
+    if (line.includes('Added notification "Contract ')) {
+      const m = RX_CONTRACT.exec(line);
+      if (m) {
+        const action = m[1];
+        const title = cleanContractTitle(m[2]);
+        const nowTs = ts || lastTs;
+        if (title) {
+          contracts.push({ action, title, timestampUtc: nowTs, sourceFile: file.name });
+          if (action === "Complete") {
+            const ms = Date.parse(nowTs);
+            if (!isNaN(ms)) lastCompletedContract = { title, tsMs: ms };
+          }
+        }
+      }
+      continue;
+    }
+
+    if (line.includes("Injury Detected -")) {
+      const m = RX_INJURY.exec(line);
+      if (m) {
+        injuries.push({
+          severity: m[1],
+          bodyPart: m[2].trim(),
+          tier: Number(m[3]) || 3,
+          timestampUtc: ts || lastTs
+        });
+      }
+      continue;
+    }
+
+    if (line.includes('Added notification "CrimeStat') || line.includes('Added notification "Fine Issued')) {
+      const m = RX_CRIME.exec(line);
+      if (m) {
+        const msg = m[1].trim();
+        if (!msg.toLowerCase().includes("you've gained") && !msg.toLowerCase().includes("the higher your")) {
+          crimes.push({ message: msg, timestampUtc: ts || lastTs, sourceFile: file.name });
+        }
+      }
+      continue;
+    }
+
+    if (line.includes("Jurisdiction") && line.includes("Added notification")) {
+      const m = RX_JURIS.exec(line);
+      if (m) {
+        const sys = mapJurisdictionToSystem(m[1]);
+        if (sys) systemCounts[sys] = (systemCounts[sys] || 0) + 1;
+      }
+      continue;
+    }
+
+    if (line.includes("<Vehicle Control Flow>")) {
+      const m = RX_SHIP.exec(line);
+      if (m) {
+        const ship = prettyShipName(m[1]);
+        if (ship) shipCounts[ship] = (shipCounts[ship] || 0) + 1;
+      }
+      continue;
+    }
+
+    if (line.includes("<Join PU>")) {
+      const m = RX_JOINPU.exec(line);
+      if (m) {
+        const reg = mapShardToRegion(m[1]);
+        regionCounts[reg] = (regionCounts[reg] || 0) + 1;
+      }
+      continue;
+    }
+
+    if (line.includes("<SystemQuit>")) {
+      cleanExit = true;
+      continue;
+    }
+
+    if (line.includes("cause=30000")) {
+      error30k++;
       continue;
     }
 
@@ -409,10 +542,18 @@ export async function parseSingleLogFile(file) {
       startUtc: firstTs,
       endUtc: lastTs,
       durationMinutes,
+      cleanExit,
+      error30k,
       locationsVisited: Array.from(locationsSet)
     },
     blueprintHits,
-    items: itemsArr
+    items: itemsArr,
+    contracts,
+    shipCounts,
+    systemCounts,
+    injuries,
+    crimes,
+    regionCounts
   };
 }
 
@@ -435,9 +576,20 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   let latestDbVersion = "";
   let latestEndTs = "";
 
+  const allContracts = [];
+  const shipTotals = new Map();
+  const systemTotals = { Stanton: 0, Pyro: 0, Nyx: 0 };
+  const injuryPartCounts = new Map();
+  const injuryTierCounts = { 1: 0, 2: 0, 3: 0 };
+  let totalInjuries = 0;
+  const allCrimes = [];
+  const regionTotals = new Map();
+  const seenSessionsForCareer = new Set();
+
   for (const fe of fileEntries) {
     if (!fe) continue;
     const s = fe.session;
+    const sid = s ? s.sessionId : fe.fileName;
     if (s && s.startUtc) {
       const prev = sessionById.get(s.sessionId);
       if (!prev || s.durationMinutes > prev.durationMinutes) {
@@ -461,8 +613,11 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
     for (const bp of fe.blueprintHits || []) {
       if (!bp || !bp.normalizedName) continue;
       const prev = bpByNorm.get(bp.normalizedName);
-      if (!prev || bp.timestampUtc < prev.timestampUtc) {
-        bpByNorm.set(bp.normalizedName, bp);
+      if (!prev || bp.timestampUtc < prev.timestampUtc || (!prev.droppedByContract && bp.droppedByContract)) {
+        bpByNorm.set(bp.normalizedName, {
+          ...bp,
+          droppedByContract: bp.droppedByContract || (prev && prev.droppedByContract) || ""
+        });
       }
     }
 
@@ -471,6 +626,30 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       const prev = itemByEntity.get(it.entityId);
       if (!prev || it.lastSeenUtc >= prev.lastSeenUtc) {
         itemByEntity.set(it.entityId, { ...it });
+      }
+    }
+
+    if (!seenSessionsForCareer.has(sid)) {
+      seenSessionsForCareer.add(sid);
+      for (const c of fe.contracts || []) allContracts.push(c);
+      for (const [ship, cnt] of Object.entries(fe.shipCounts || {})) {
+        shipTotals.set(ship, (shipTotals.get(ship) || 0) + cnt);
+      }
+      if (fe.systemCounts) {
+        systemTotals.Stanton += fe.systemCounts.Stanton || 0;
+        systemTotals.Pyro += fe.systemCounts.Pyro || 0;
+        systemTotals.Nyx += fe.systemCounts.Nyx || 0;
+      }
+      for (const inj of fe.injuries || []) {
+        totalInjuries++;
+        const t = inj.tier === 1 || inj.tier === 2 ? inj.tier : 3;
+        injuryTierCounts[t] = (injuryTierCounts[t] || 0) + 1;
+        const part = inj.bodyPart || "Unknown";
+        injuryPartCounts.set(part, (injuryPartCounts.get(part) || 0) + 1);
+      }
+      for (const cr of fe.crimes || []) allCrimes.push(cr);
+      for (const [reg, cnt] of Object.entries(fe.regionCounts || {})) {
+        regionTotals.set(reg, (regionTotals.get(reg) || 0) + cnt);
       }
     }
   }
@@ -683,7 +862,8 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       source: cb.source || "",
       found,
       foundSource,
-      foundAtUtc
+      foundAtUtc,
+      droppedByContract: (logHit && logHit.droppedByContract) || ""
     });
   }
 
@@ -701,7 +881,8 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       source: lb.sourceFile,
       found,
       foundSource: found ? "log" : "none",
-      foundAtUtc: lb.timestampUtc
+      foundAtUtc: lb.timestampUtc,
+      droppedByContract: lb.droppedByContract || ""
     });
   }
 
@@ -807,6 +988,58 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   const avgMinutes = validSessions.length > 0 ? Math.round((totalMin / validSessions.length) * 10) / 10 : 0;
   const versionKey = `${latestBranch || "unknown"}-${latestChangelist || "0"}`;
 
+  // Aggregate Contracts & Blueprint drop counts per contract
+  const bpDropsByContract = new Map();
+  for (const bp of bpByNorm.values()) {
+    if (bp.droppedByContract) {
+      bpDropsByContract.set(bp.droppedByContract, (bpDropsByContract.get(bp.droppedByContract) || 0) + 1);
+    }
+  }
+
+  let acceptedCount = 0;
+  let completedCount = 0;
+  let failedCount = 0;
+  const contractStatsMap = new Map();
+  for (const c of allContracts) {
+    if (c.action === "Accepted") acceptedCount++;
+    else if (c.action === "Complete") completedCount++;
+    else failedCount++;
+
+    const key = c.title;
+    const cur = contractStatsMap.get(key) || { title: key, accepted: 0, completed: 0, failed: 0, bpDrops: bpDropsByContract.get(key) || 0 };
+    if (c.action === "Accepted") cur.accepted++;
+    else if (c.action === "Complete") cur.completed++;
+    else cur.failed++;
+    contractStatsMap.set(key, cur);
+  }
+  const topContracts = Array.from(contractStatsMap.values()).sort((a, b) => (b.completed - a.completed) || (b.accepted - a.accepted));
+  allContracts.sort((a, b) => String(b.timestampUtc).localeCompare(String(a.timestampUtc)));
+
+  // Server stability (clean exits vs crashes/30k across raw sessions)
+  let rawSessionCount = 0;
+  let cleanExitCount = 0;
+  let total30k = 0;
+  for (const s of sessionById.values()) {
+    if ((s.durationMinutes || 0) < 1) continue;
+    rawSessionCount++;
+    if (s.cleanExit) cleanExitCount++;
+    total30k += s.error30k || 0;
+  }
+
+  const topShips = Array.from(shipTotals.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const topInjuryParts = Array.from(injuryPartCounts.entries())
+    .map(([part, count]) => ({ part, count }))
+    .sort((a, b) => b.count - a.count);
+
+  const regions = Array.from(regionTotals.entries())
+    .map(([region, count]) => ({ region, count }))
+    .sort((a, b) => b.count - a.count);
+
+  allCrimes.sort((a, b) => String(b.timestampUtc).localeCompare(String(a.timestampUtc)));
+
   return {
     meta: {
       character: latestCharacter,
@@ -838,6 +1071,35 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       likelyGoneCount,
       dismissedCount,
       list: finalItems
+    },
+    contracts: {
+      acceptedCount,
+      completedCount,
+      failedCount,
+      completionRate: acceptedCount > 0 ? Math.round((completedCount / acceptedCount) * 1000) / 10 : 0,
+      topContracts,
+      history: allContracts
+    },
+    career: {
+      ships: topShips,
+      systems: systemTotals,
+      injuries: {
+        total: totalInjuries,
+        tiers: injuryTierCounts,
+        parts: topInjuryParts
+      },
+      crimes: {
+        total: allCrimes.length,
+        recent: allCrimes.slice(0, 30)
+      },
+      stability: {
+        rawSessions: rawSessionCount,
+        cleanExits: cleanExitCount,
+        crashes: Math.max(0, rawSessionCount - cleanExitCount),
+        crashRate: rawSessionCount > 0 ? Math.round(((rawSessionCount - cleanExitCount) / rawSessionCount) * 1000) / 10 : 0,
+        error30k: total30k,
+        regions
+      }
     },
     playtime: {
       totalMinutes: Math.round(totalMin * 10) / 10,
