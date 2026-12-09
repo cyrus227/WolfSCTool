@@ -82,7 +82,8 @@
     <nav class="tabs">
       <button class="tab-btn active" data-tab="blueprints">藍圖總覽 <span id="tab-badge-bp" class="tab-badge">0</span></button>
       <button class="tab-btn" data-tab="items">物品與位置 <span id="tab-badge-items" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="playtime">遊玩時間與每週習慣</button>
+      <button class="tab-btn" data-tab="contracts">任務與合約 <span id="tab-badge-contracts" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="career">生涯統計</button>
     </nav>
 
     <!-- TAB 1: BLUEPRINTS -->
@@ -123,9 +124,10 @@
               <tr>
                 <th style="width: 60px;">已取得</th>
                 <th>藍圖名稱</th>
-                <th style="width: 160px;">分類</th>
-                <th style="width: 130px;">狀態</th>
-                <th style="width: 170px;">取得 / 標記時間</th>
+                <th style="width: 140px;">分類</th>
+                <th style="width: 120px;">狀態</th>
+                <th style="width: 220px;">掉落來源合約</th>
+                <th style="width: 160px;">取得 / 標記時間</th>
               </tr>
             </thead>
             <tbody id="bp-tbody"></tbody>
@@ -186,9 +188,130 @@
       </div>
     </section>
 
-    <!-- TAB 3: PLAYTIME & WEEKLY SCHEDULE -->
-    <section id="tab-playtime" class="tab-panel">
-      <div class="playtime-grid">
+    <!-- TAB 3: CONTRACTS -->
+    <section id="tab-contracts" class="tab-panel">
+      <div class="kpi-grid" style="margin-bottom:16px;">
+        <div class="card kpi-card">
+          <div class="kpi-label">總接取合約</div>
+          <div class="kpi-value"><span id="kpi-ct-accepted">0</span> <span class="kpi-unit">筆</span></div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">總完成合約</div>
+          <div class="kpi-value"><span id="kpi-ct-completed">0</span> <span class="kpi-unit">筆</span></div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">失敗 / 放棄</div>
+          <div class="kpi-value"><span id="kpi-ct-failed">0</span> <span class="kpi-unit">筆</span></div>
+        </div>
+        <div class="card kpi-card">
+          <div class="kpi-label">合約完成率</div>
+          <div class="kpi-value"><span id="kpi-ct-rate">0</span> <span class="kpi-unit">%</span></div>
+        </div>
+      </div>
+
+      <div class="card panel-card" style="margin-bottom:16px;">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">最常刷合約排行榜</h2>
+            <div class="meta-sub">依完成與接取次數排序，自動標註該合約曾掉落的藍圖數量</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>合約名稱</th>
+                <th style="width: 90px;">接取</th>
+                <th style="width: 90px;">完成</th>
+                <th style="width: 90px;">失敗</th>
+                <th style="width: 110px;">藍圖掉落</th>
+              </tr>
+            </thead>
+            <tbody id="contracts-top-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card panel-card">
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">近期合約紀錄</h2>
+            <div class="meta-sub">可使用上方搜尋框依合約名稱篩選</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th style="width: 160px;">時間</th>
+                <th style="width: 110px;">狀態</th>
+                <th>合約名稱</th>
+                <th style="width: 220px;">來源檔案</th>
+              </tr>
+            </thead>
+            <tbody id="contracts-hist-tbody"></tbody>
+          </table>
+        </div>
+        <div id="contracts-footer" class="table-footer"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: CAREER & PLAYTIME -->
+    <section id="tab-career" class="tab-panel">
+      <!-- Top Career Insights Grid -->
+      <div class="career-grid">
+        <div class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">最常駕駛飛船 / 載具排行</h2>
+              <div class="meta-sub">依進出駕駛座紀錄統計</div>
+            </div>
+          </div>
+          <div id="career-ships" class="stat-bars"></div>
+        </div>
+
+        <div class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">星系活躍比例（Stanton / Pyro / Nyx）</h2>
+              <div class="meta-sub">依空域管轄權切換紀錄統計</div>
+            </div>
+          </div>
+          <div id="career-systems" class="stat-bars"></div>
+          <div class="divider"></div>
+          <div class="panel-header" style="margin-bottom:8px;">
+            <div>
+              <h2 class="panel-title">伺服器區域與穩定度</h2>
+              <div id="career-stability-sub" class="meta-sub">正常退出 vs 閃退 / 30k</div>
+            </div>
+          </div>
+          <div id="career-stability" class="stat-bars"></div>
+        </div>
+
+        <div class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">受傷部位與醫療統計</h2>
+              <div id="career-injury-sub" class="meta-sub">Tier 1 / Tier 2 / Tier 3 傷勢分佈</div>
+            </div>
+          </div>
+          <div id="career-injury-tiers" class="tier-pills"></div>
+          <div id="career-injury-parts" class="stat-bars" style="margin-top:10px;"></div>
+        </div>
+
+        <div class="card panel-card">
+          <div class="panel-header">
+            <div>
+              <h2 class="panel-title">犯罪 / 賞金 / 罰單紀錄</h2>
+              <div id="career-crime-sub" class="meta-sub">累計 CrimeStat 與罰單事件</div>
+            </div>
+          </div>
+          <div id="career-crimes" class="crime-list"></div>
+        </div>
+      </div>
+
+      <!-- Playtime Charts -->
+      <div class="playtime-grid" style="margin-top: 16px;">
         <div class="card panel-card">
           <div class="panel-header">
             <div>
@@ -223,7 +346,7 @@
         <div class="panel-header">
           <div>
             <h2 class="panel-title">單次遊玩紀錄</h2>
-            <div class="meta-sub">已依 @session 自動去重，並過濾少於 1 分鐘的極短啟動紀錄</div>
+            <div class="meta-sub">已依 @session 去重、自動合併間隔 &lt; 5 分鐘之重開段落，並過濾少於 1 分鐘的極短啟動</div>
           </div>
         </div>
         <div class="table-wrap">
@@ -232,8 +355,8 @@
               <tr>
                 <th style="width: 160px;">開始時間</th>
                 <th style="width: 160px;">結束時間</th>
-                <th style="width: 110px;">時長</th>
-                <th style="width: 140px;">版本</th>
+                <th style="width: 150px;">時長</th>
+                <th style="width: 110px;">版本</th>
                 <th>造訪地點</th>
                 <th style="width: 220px;">來源檔案</th>
               </tr>
@@ -243,6 +366,20 @@
         </div>
       </div>
     </section>
+
+    <!-- Site Footer: Last Update Time & All Data Sources -->
+    <footer class="site-footer">
+      <div class="footer-row">
+        <span><strong>WolfSCTool</strong> · 網站最後更新時間：<span id="site-last-updated" class="mono">--</span></span>
+        <a href="https://github.com/cyrus227/WolfSCTool" target="_blank" rel="noopener noreferrer">GitHub 專案原始碼 ↗</a>
+      </div>
+      <div class="footer-sources">
+        <span>資料來源：</span>
+        <a href="https://github.com/StarCitizenWiki/scunpacked-data" target="_blank" rel="noopener noreferrer">StarCitizenWiki / scunpacked-data</a>（全藍圖與 22,500+ 官方物品名稱，每日自動更新）·
+        <a href="https://finder.cstone.space/" target="_blank" rel="noopener noreferrer">Cornerstone Universal Item Finder</a>（商店與物品詳情查詢連結）·
+        <span>本機 <code>StarCitizen\LIVE\Game.log</code> 與 <code>logbackups</code>（個人紀錄僅存於瀏覽器 IndexedDB，不經任何伺服器）</span>
+      </div>
+    </footer>
   </div>
 
   <!-- MODAL 1: Patch Transition (Primary Residence / Full Wipe) -->
