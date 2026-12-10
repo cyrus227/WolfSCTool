@@ -897,11 +897,26 @@ function buildErkulExportPayload() {
       });
     }
   }
+  const rule = getActiveRule();
+  const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
+  const stats = computeHeadlineStats(state.ship, state.slots, sim.wpnEfficiency);
   return {
-    v: 1,
+    v: 2,
     ship: state.ship.name,
     mode: state.powerMode,
-    changes
+    changes,
+    expected: {
+      burstDps: stats.burstDps,
+      sustainedDps: stats.sustainedDps,
+      shieldHp: stats.shieldHp,
+      shieldRegen: stats.shieldRegen,
+      missileDmg: stats.missileDmg,
+      estEm: sim.estEm,
+      estIr: sim.estIr,
+      cs: Array.isArray(state.ship.cs) ? state.ship.cs : [0, 0, 0],
+      totalGen: sim.totalGen,
+      wpnEffPct: stats.hasEnergyCap ? stats.wpnEffPct : null
+    }
   };
 }
 
@@ -928,8 +943,8 @@ function buildErkulBookmarkletHref() {
     if (old) old.remove();
     const hud = document.createElement("div");
     hud.id = "wolf-erkul-hud";
-    hud.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:999999;width:340px;max-height:72vh;overflow:auto;background:#181b22;color:#f1f5f9;border:1px solid #6366f1;border-radius:10px;padding:12px;font:12px/1.45 -apple-system,Segoe UI,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.6);";
-    hud.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>⚡ WolfSCTool → Erkul</strong><button id="wolf-hud-x" style="background:#282c37;color:#fff;border:0;border-radius:5px;padding:2px 8px;cursor:pointer;">✕</button></div><div id="wolf-hud-log" style="display:flex;flex-direction:column;gap:4px;"></div>`;
+    hud.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:999999;width:390px;max-height:78vh;overflow:auto;background:#181b22;color:#f1f5f9;border:1px solid #6366f1;border-radius:10px;padding:12px;font:12px/1.45 -apple-system,Segoe UI,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.6);";
+    hud.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>⚡ WolfSCTool → Erkul</strong><button id="wolf-hud-x" style="background:#282c37;color:#fff;border:0;border-radius:5px;padding:2px 8px;cursor:pointer;">✕</button></div><div id="wolf-hud-log" style="display:flex;flex-direction:column;gap:4px;"></div><div id="wolf-hud-verify" style="margin-top:8px;"></div>`;
     document.body.appendChild(hud);
     hud.querySelector("#wolf-hud-x").onclick = () => hud.remove();
     const logBox = hud.querySelector("#wolf-hud-log");
@@ -1078,7 +1093,128 @@ function buildErkulBookmarkletHref() {
         addLog(`⚠️ 請手動套用：${ch.target}（點擊複製）`, ch.target);
       }
     }
-    addLog("🎉 處理完成！請檢查電力格數後點擊 Erkul 的 Share 產生短網址。");
+    addLog("🎉 換件完成！正在比對 WolfSCTool 與 Erkul 數值...");
+
+    /* 3. Live Stats Verification against WolfSCTool expected values */
+    const verifyBox = hud.querySelector("#wolf-hud-verify");
+    const parseNum = (s) => {
+      const t = String(s || "").replace(/\s+/g, "").replace(/,/g, "").trim();
+      if (!t || t === "—" || t === "-" || t === "--") return null;
+      const m = t.match(/(-?\d+(?:\.\d+)?)([km])?/i);
+      if (!m) return null;
+      let v = Number(m[1]);
+      if (m[2] && m[2].toLowerCase() === "k") v *= 1000;
+      else if (m[2] && m[2].toLowerCase() === "m") v *= 1000000;
+      return { val: Math.round(v), isK: !!(m[2] && m[2].toLowerCase() === "k"), raw: String(s || "").trim() };
+    };
+    const findTileVal = (hostSel, labelSub) => {
+      const host = document.querySelector(hostSel);
+      if (!host) return null;
+      const lbl = [...host.querySelectorAll("span")].find((el) => norm(el.textContent).includes(labelSub));
+      if (!lbl) return null;
+      const box = lbl.closest("div");
+      const valEl = box?.querySelector("span.font-display.text-2xl") || lbl.previousElementSibling;
+      return valEl ? parseNum(valEl.textContent) : null;
+    };
+    const readErkulStats = () => {
+      const pwrCard = [...document.querySelectorAll("erkul-power-management .erkul-power-card")].find((el) => el.offsetParent !== null)
+        || document.querySelector("erkul-power-management .erkul-power-card");
+      const burstDps = findTileVal("erkul-damage-card", "burst dps");
+      const sustainedDps = findTileVal("erkul-damage-card", "sustained dps");
+      const shieldHp = findTileVal("erkul-defense-card", "shield hp");
+      const shieldRegen = findTileVal("erkul-defense-card", "regen hp/s");
+      const mslEl = document.querySelector("erkul-damage-card i[aria-label='Missile'] + div > b");
+      const missileDmg = mslEl ? parseNum(mslEl.textContent) : null;
+      const emEl = pwrCard?.querySelector("i[aria-label='EM'] ~ span.font-display");
+      const irEl = pwrCard?.querySelector("i[aria-label='IR'] ~ span.font-display");
+      const csBtn = pwrCard?.querySelector("button[aria-label*='Cross-section']");
+      const csValEl = csBtn?.querySelector("span.font-display");
+      const csLblEl = csBtn?.querySelector("span.erkul-sig-l");
+      const csAxisTxt = String(csLblEl?.textContent || "CS Z").trim().toUpperCase();
+      const csAxisIdx = csAxisTxt.includes("X") ? 0 : (csAxisTxt.includes("Y") ? 1 : 2);
+      const totPipEl = pwrCard?.querySelector(".erkul-pips + span") || document.querySelector(".pp-card .pp-gen-v");
+      const totMatch = String(totPipEl?.textContent || "").match(/(\d+)/);
+      const totalGen = totMatch ? { val: Number(totMatch[1]), isK: false, raw: totMatch[1] } : null;
+      const effEls = [...document.querySelectorAll("erkul-weapon-panel .va-share-l")];
+      const effVals = effEls.map((e) => { const m = String(e.textContent || "").match(/(\d+)\s*%/); return m ? Number(m[1]) : null; }).filter((x) => x !== null);
+      const wpnEffPct = effVals.length ? { val: Math.min(...effVals), isK: false, raw: `${Math.min(...effVals)}%` } : null;
+      return {
+        burstDps,
+        sustainedDps,
+        shieldHp,
+        shieldRegen,
+        missileDmg,
+        estEm: emEl ? parseNum(emEl.textContent) : null,
+        estIr: irEl ? parseNum(irEl.textContent) : null,
+        cs: csValEl ? parseNum(csValEl.textContent) : null,
+        csAxisTxt,
+        csAxisIdx,
+        totalGen,
+        wpnEffPct
+      };
+    };
+    const renderVerify = () => {
+      if (!data.expected || !verifyBox) return;
+      const ex = data.expected;
+      const er = readErkulStats();
+      const expCs = Array.isArray(ex.cs) ? ex.cs[er.csAxisIdx] : null;
+      const checks = [
+        { label: "爆發 DPS", w: ex.burstDps, e: er.burstDps, unit: "" },
+        { label: "持續 DPS", w: ex.sustainedDps, e: er.sustainedDps, unit: "" },
+        { label: "護盾 HP", w: ex.shieldHp, e: er.shieldHp, unit: "" },
+        { label: "護盾回充", w: ex.shieldRegen, e: er.shieldRegen, unit: "/s" },
+        { label: "飛彈總傷", w: ex.missileDmg, e: er.missileDmg, unit: "" },
+        { label: "總發電量", w: ex.totalGen, e: er.totalGen, unit: "p" },
+        ...(ex.wpnEffPct != null ? [{ label: "電容效率", w: ex.wpnEffPct, e: er.wpnEffPct, unit: "%" }] : []),
+        { label: "預估 EM", w: ex.estEm, e: er.estEm, unit: "" },
+        { label: "預估 IR", w: ex.estIr, e: er.estIr, unit: "" },
+        { label: `截面積 ${er.csAxisTxt}`, w: expCs, e: er.cs, unit: "" }
+      ];
+      let passCnt = 0;
+      let warnCnt = 0;
+      const mdLines = [`### WolfSCTool vs Erkul 比對報告（${data.ship} · ${data.mode}）`, "| 項目 | WolfSCTool | Erkul | 狀態 |", "|---|---:|---:|---|"];
+      const trs = checks.map((c) => {
+        const wv = c.w;
+        const ev = c.e ? c.e.val : null;
+        let status = "—";
+        let color = "#94a3b8";
+        if (wv != null && ev != null) {
+          const diff = ev - wv;
+          const absD = Math.abs(diff);
+          const pct = wv > 0 ? (absD / wv) * 100 : (absD === 0 ? 0 : 100);
+          const kTol = c.e.isK ? 120 : 5;
+          const ok = absD <= kTol || pct <= 2.0;
+          if (ok) {
+            passCnt++;
+            status = "✅ 一致";
+            color = "#4ade80";
+          } else {
+            warnCnt++;
+            const sign = diff > 0 ? "+" : "";
+            status = `⚠️ ${sign}${diff.toLocaleString()} (${sign}${pct.toFixed(1)}%)`;
+            color = "#fbbf24";
+          }
+        }
+        const wStr = wv != null ? `${Number(wv).toLocaleString()}${c.unit}` : "--";
+        const eStr = ev != null ? `${c.e.isK ? c.e.raw : Number(ev).toLocaleString()}${c.unit}` : "--";
+        mdLines.push(`| ${c.label} | ${wStr} | ${eStr} | ${status} |`);
+        return `<tr style="border-top:1px solid #2a3040;"><td style="padding:3px 4px;">${c.label}</td><td style="padding:3px 4px;text-align:right;font-family:monospace;">${wStr}</td><td style="padding:3px 4px;text-align:right;font-family:monospace;">${eStr}</td><td style="padding:3px 4px;text-align:right;color:${color};white-space:nowrap;">${status}</td></tr>`;
+      }).join("");
+      verifyBox.innerHTML = `<div style="background:#111318;border:1px solid #2d3548;border-radius:8px;padding:8px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;"><strong style="font-size:12px;">📊 數值比對（✅ ${passCnt} / ⚠️ ${warnCnt}）</strong><div style="display:flex;gap:4px;"><button id="wolf-btn-reverify" style="background:#282c37;color:#e2e8f0;border:1px solid #3f475c;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">🔄 重新比對</button><button id="wolf-btn-copy-cmp" style="background:#4f46e5;color:#fff;border:0;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">📋 複製報告</button></div></div><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="color:#94a3b8;text-align:left;"><th style="padding:2px 4px;">項目</th><th style="padding:2px 4px;text-align:right;">Wolf</th><th style="padding:2px 4px;text-align:right;">Erkul</th><th style="padding:2px 4px;text-align:right;">結果</th></tr></thead><tbody>${trs}</tbody></table><div style="margin-top:5px;font-size:10px;color:#94a3b8;">提示：若電力格數或 SCM/NAV 模式與 WolfSCTool 不同，調整後點「🔄 重新比對」即可更新。</div></div>`;
+      verifyBox.querySelector("#wolf-btn-reverify").onclick = () => renderVerify();
+      verifyBox.querySelector("#wolf-btn-copy-cmp").onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(mdLines.join("\n"));
+          verifyBox.querySelector("#wolf-btn-copy-cmp").textContent = "✅ 已複製";
+          setTimeout(() => { const b = verifyBox.querySelector("#wolf-btn-copy-cmp"); if (b) b.textContent = "📋 複製報告"; }, 1800);
+        } catch {
+          prompt("請手動複製比對報告：", mdLines.join("\n"));
+        }
+      };
+      hud.scrollTop = hud.scrollHeight;
+    };
+    await wait(650);
+    renderVerify();
   };
   const compact = fn.toString().replace(/\s*\n\s*/g, " ");
   return `javascript:(${compact})();`;

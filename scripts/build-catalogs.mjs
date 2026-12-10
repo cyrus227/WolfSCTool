@@ -207,7 +207,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       coolGen,
       emMin,
       emMax,
-      irMax: Number(rn?.States?.[0]?.Signature?.IR) || 0,
+      irMax: Number(std.ResourceNetwork?.States?.[0]?.Signature?.IR) || 0,
       buyable: shops.length > 0,
       minPrice,
       shops
