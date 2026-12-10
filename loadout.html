@@ -11,7 +11,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Bar -->
+    <!-- Top Bar (Sticky) -->
     <header class="topbar">
       <div class="topbar-head">
         <div class="topbar-left">
@@ -28,20 +28,14 @@
         </div>
         <nav class="site-nav" aria-label="主要功能切換">
           <button id="btn-site-update" type="button" class="btn btn-sm btn-update-ready hidden">✨ 有新版本，點擊重新載入</button>
+          <button id="btn-open-erkul" class="btn btn-erkul btn-sm">匯出到 Erkul ↗</button>
+          <button id="btn-open-saved" class="btn btn-secondary btn-sm">📂 我的配裝 <span id="saved-count-badge" class="cart-badge saved-badge">0</span></button>
+          <button id="btn-open-cart" class="btn btn-primary btn-sm">🛒 購物車 <span id="cart-count-badge" class="cart-badge">0</span></button>
           <div class="site-nav-group">
             <a href="./index.html" class="site-nav-btn">Log 儀表板</a>
             <a href="./loadout.html" class="site-nav-btn active" aria-current="page">艦船配裝器</a>
           </div>
         </nav>
-      </div>
-      <div class="topbar-actions">
-        <button id="btn-open-erkul" class="btn btn-erkul btn-sm">匯出到 Erkul ↗</button>
-        <button id="btn-copy-url" class="btn btn-secondary btn-sm">複製分享網址</button>
-        <button id="btn-copy-md" class="btn btn-secondary btn-sm">複製繁中報告</button>
-        <div class="topbar-actions-right">
-          <button id="btn-open-saved" class="btn btn-secondary btn-sm">📂 我的配裝 <span id="saved-count-badge" class="cart-badge saved-badge">0</span></button>
-          <button id="btn-open-cart" class="btn btn-primary btn-sm">🛒 購物車 <span id="cart-count-badge" class="cart-badge">0</span></button>
-        </div>
       </div>
     </header>
 
@@ -89,11 +83,10 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th style="width:140px;">槽位</th>
+                  <th style="width:145px;">槽位</th>
                   <th>裝備組件</th>
-                  <th style="width:92px;">來源</th>
-                  <th style="width:180px;">關鍵數據</th>
-                  <th style="width:88px;">操作</th>
+                  <th style="width:200px;">關鍵數據</th>
+                  <th style="width:80px;">操作</th>
                 </tr>
               </thead>
               <tbody id="lo-slots-tbody"></tbody>
@@ -151,8 +144,8 @@
           <div class="pip-list" id="pwr-pip-list"></div>
 
           <div class="pwr-summary-grid">
-            <div class="pwr-mini">
-              <div class="pwr-mini-label">預估散熱容量</div>
+            <div class="pwr-mini" title="散熱需求 ÷ 冷卻器散熱量（100% 以下為散熱充足；越低代表散熱餘裕越大）">
+              <div class="pwr-mini-label">預估散熱負載</div>
               <div class="pwr-mini-val" id="pwr-cool-val">--%</div>
             </div>
             <div class="pwr-mini" title="艦船三軸截面積（X / Y / Z，單位 m）">
@@ -186,8 +179,8 @@
         <!-- Headline KPI Strip (matched to Power Management column width) -->
         <section class="kpi-grid lo-kpi-side">
           <div class="card kpi-card">
-            <div class="kpi-label">武器 DPS（爆發 / 持續）</div>
-            <div class="kpi-value"><span id="kpi-dps-burst">0</span> <span class="kpi-unit">/ <span id="kpi-dps-sust">0</span></span></div>
+            <div class="kpi-label">武器 DPS（持續 / 爆發）</div>
+            <div class="kpi-value"><span id="kpi-dps-sust">0</span> <span class="kpi-unit">/ <span id="kpi-dps-burst">0</span></span></div>
             <div class="kpi-sub" id="kpi-dps-vel">彈速 -- m/s</div>
           </div>
           <div class="card kpi-card">
@@ -196,11 +189,16 @@
             <div class="kpi-sub" id="kpi-shd-regen">0 hp/s 回充</div>
           </div>
           <div class="card kpi-card">
-            <div class="kpi-label">飛彈總傷害 / 躍遷引擎</div>
+            <div class="kpi-label">飛彈總傷害</div>
             <div class="kpi-value"><span id="kpi-msl-dmg">0</span> <span class="kpi-unit">dmg</span></div>
-            <div class="kpi-sub" id="kpi-qt-info">QT: --</div>
+            <div class="kpi-sub" id="kpi-msl-sub">0 枚飛彈</div>
           </div>
           <div class="card kpi-card">
+            <div class="kpi-label">預估躍遷航程</div>
+            <div class="kpi-value"><span id="kpi-qt-range">--</span> <span class="kpi-unit">Gm</span></div>
+            <div class="kpi-sub" id="kpi-qt-info">QT: --</div>
+          </div>
+          <div class="card kpi-card lo-kpi-span-2">
             <div class="kpi-label">採購總花費 / 跑點數</div>
             <div class="kpi-value"><span id="kpi-shop-cost">0</span> <span class="kpi-unit">aUEC</span></div>
             <div class="kpi-sub" id="kpi-shop-stops">0 個地點</div>
@@ -220,6 +218,7 @@
         <a href="https://github.com/StarCitizenWiki/scunpacked-data" target="_blank" rel="noopener noreferrer">StarCitizenWiki / scunpacked-data</a>（艦船插槽與組件數值，每日自動更新）·
         <a href="https://fleetyards.net/" target="_blank" rel="noopener noreferrer">FleetYards API v1</a>（遊戲內商店售價與販售地點）·
         <a href="https://finder.cstone.space/" target="_blank" rel="noopener noreferrer">Cornerstone Universal Item Finder</a>（物品詳情查詢連結）·
+        <a href="https://loot-verse.com/" target="_blank" rel="noopener noreferrer">Loot Verse</a>（非商店組件掉落點與解包資料庫，每日自動更新）·
         <span>自訂配裝規則僅存於本機瀏覽器 localStorage，不經任何伺服器</span>
       </div>
     </footer>
@@ -234,7 +233,7 @@
       </div>
       <div class="lo-modal-body">
         <div class="erkul-step-card">
-          <div class="erkul-step-title">步驟 1：安裝／更新書籤小工具 <span id="erkul-bm-ver-badge" class="pill pill-muted" style="margin-left:6px;font-size:11px;">v2</span></div>
+          <div class="erkul-step-title">步驟 1：安裝／更新書籤小工具 <span id="erkul-bm-ver-badge" class="pill pill-muted" style="margin-left:6px;font-size:11px;">v3</span></div>
           <div id="erkul-bm-update-banner" class="hidden" style="margin:6px 0 8px;padding:7px 10px;border-radius:6px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);color:#fde68a;font-size:12px;"></div>
           <div class="meta-sub" style="margin:4px 0 10px;">
             把下面這顆藍紫色按鈕<strong>直接拖曳到瀏覽器書籤列</strong>（若沒看到書籤列可按 <code>Ctrl + Shift + B</code> 顯示）。<strong>若書籤小工具有更新版本，請重新拖曳並刪除舊書籤</strong>：
@@ -366,8 +365,8 @@
         <div class="filter-bar" style="margin-bottom:10px;">
           <input id="swap-search" class="select-input" style="flex:1;" type="search" placeholder="搜尋組件名稱..." />
           <select id="swap-source-filter" class="select-input">
-            <option value="rule">依目前規則允許來源</option>
             <option value="all">全部來源</option>
+            <option value="rule">依目前規則允許來源</option>
             <option value="shop">遊戲內商店可購</option>
             <option value="craftable">可製作（有藍圖 🔧）</option>
             <option value="qv_logistics">QV Logistics Station (Nyx)</option>
@@ -386,6 +385,10 @@
           <button type="button" class="wpn-dmg-btn is-energy" data-dmg="energy">能量 Energy</button>
           <button type="button" class="wpn-dmg-btn is-ballistic" data-dmg="ballistic">實彈 Ballistic</button>
           <button type="button" class="wpn-dmg-btn is-distortion" data-dmg="distortion">干擾 Distortion</button>
+        </div>
+        <div id="swap-attr-filter-bar" class="swap-attr-filter-wrap hidden">
+          <div id="swap-class-filter" class="swap-attr-group hidden" role="group" aria-label="組件類型篩選"></div>
+          <div id="swap-grade-filter" class="swap-attr-group hidden" role="group" aria-label="組件等級篩選"></div>
         </div>
         <div class="table-wrap" style="max-height:60vh;">
           <table class="data-table">
@@ -465,9 +468,10 @@
           <div class="rule-field">
             <label>躍遷引擎策略</label>
             <select id="rf-qt" class="select-input">
-              <option value="balanced">速度與航程平衡（Atlas / Hemera）</option>
+              <option value="balanced">速度與航程平衡（Civilian A 優先，無則最高效率）</option>
               <option value="fastest">極速優先</option>
-              <option value="stealth">隱匿低 EM 躍遷（Zephyr / Bolt）</option>
+              <option value="range_stealth">航程與隱匿優先（最低油耗 / 隱匿）</option>
+              <option value="military">軍用優先（忽略來源限制）</option>
               <option value="keep_stock">保留原廠躍遷</option>
             </select>
           </div>

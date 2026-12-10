@@ -160,6 +160,122 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
     console.warn("FleetYards blueprints fetch skipped:", err.message);
   }
 
+  // Fetch Loot Verse (loot-verse.com) LIVE datamined loot tables for ship components
+  const lootPoolsByCls = new Map();
+  try {
+    console.log("Fetching Loot Verse LIVE loot tables...");
+    const lvRes = await fetch("https://loot-verse.com/", { headers: { "User-Agent": "WolfSCTool/1.0" } });
+    if (lvRes.ok) {
+      const html = await lvRes.text();
+      const marker = "const PACK = ";
+      const pStart = html.indexOf(marker);
+      if (pStart >= 0) {
+        const jsonStart = html.indexOf("{", pStart + marker.length);
+        let jsonEnd = html.indexOf(";\n", jsonStart);
+        if (jsonEnd < 0) jsonEnd = html.indexOf(";\r\n", jsonStart);
+        if (jsonStart >= 0 && jsonEnd > jsonStart) {
+          const pack = JSON.parse(html.slice(jsonStart, jsonEnd));
+          const ch = (pack.channels || [])[0];
+          const D = ch?.data;
+          const shipData = (typeof ch?.ships === "number" ? (pack.ships || [])[ch.ships] : ch?.ships) || null;
+          if (D && Array.isArray(D.items) && Array.isArray(D.dists) && Array.isArray(D.presets) && Array.isArray(D.socpaks)) {
+            const POOL_ORDER = ["qv_logistics", "cz", "exec_hangar", "hathor", "other_loot"];
+            const classifyLoc = (full) => {
+              if (/^Nyx > QV\b/i.test(full)) return "qv_logistics";
+              if (/^Pyro > (Checkmate|Bloom > Orbituary|Terminus > Ruin Station)\b/i.test(full)) return "cz";
+              if (/^Pyro > (Executive Hangar|PYAM-SUPVISR)/i.test(full)) return "exec_hangar";
+              if (/\b(OLP|PAF-[IVX]+|Hathor)\b/i.test(full)) return "hathor";
+              return "other_loot";
+            };
+            const addPool = (clsLower, poolId) => {
+              if (!clsLower) return;
+              if (!lootPoolsByCls.has(clsLower)) lootPoolsByCls.set(clsLower, new Set());
+              lootPoolsByCls.get(clsLower).add(poolId);
+            };
+
+            // Map dist index -> Set of ship component item indices
+            const shipCompSet = new Set();
+            for (let i = 0; i < D.items.length; i++) {
+              if (D.items[i][2] === "Ship component") shipCompSet.add(i);
+            }
+            const distItems = new Map();
+            for (let d = 0; d < D.dists.length; d++) {
+              const arr = D.dists[d];
+              for (let j = 0; j < arr.length; j += 2) {
+                const ii = arr[j];
+                if (shipCompSet.has(ii)) {
+                  if (!distItems.has(d)) distItems.set(d, new Set());
+                  distItems.get(d).add(ii);
+                }
+              }
+            }
+            // Map (pi*1000+ci) -> Set of item indices, and pi -> Set of item indices (for unverSocs)
+            const cfgItems = new Map();
+            const presetItems = new Map();
+            for (let pi = 0; pi < D.presets.length; pi++) {
+              const cs = D.presets[pi].c || [];
+              for (let ci = 0; ci < cs.length; ci++) {
+                for (const e of cs[ci].e || []) {
+                  const itemsHit = distItems.get(e[2]);
+                  if (!itemsHit) continue;
+                  const ck = pi * 1000 + ci;
+                  if (!cfgItems.has(ck)) cfgItems.set(ck, new Set());
+                  if (!presetItems.has(pi)) presetItems.set(pi, new Set());
+                  for (const ii of itemsHit) {
+                    cfgItems.get(ck).add(ii);
+                    presetItems.get(pi).add(ii);
+                  }
+                }
+              }
+            }
+            // Traverse socpaks -> locs -> classify pools
+            for (const sp of D.socpaks) {
+              const hitItems = new Set();
+              for (const sl of sp.s || []) {
+                const s = cfgItems.get(sl[0] * 1000 + sl[1]);
+                if (s) for (const ii of s) hitItems.add(ii);
+              }
+              for (const pi of sp.u || []) {
+                const s = presetItems.get(pi);
+                if (s) for (const ii of s) hitItems.add(ii);
+              }
+              if (!hitItems.size) continue;
+              const locPools = new Set();
+              if (sp.l && sp.l.length) {
+                for (const li of sp.l) {
+                  const full = (D.locs[li] || []).join(" > ");
+                  locPools.add(classifyLoc(full));
+                }
+              } else {
+                locPools.add("other_loot");
+              }
+              for (const ii of hitItems) {
+                const clsLower = String(D.items[ii][1] || "").toLowerCase();
+                for (const pid of locPools) addPool(clsLower, pid);
+              }
+            }
+            // Also include NPC ship drops / capturable NPC ship components as other_loot if not already mapped
+            for (const dict of [shipData?.drops, shipData?.captured]) {
+              if (!dict || typeof dict !== "object") continue;
+              for (const cls of Object.keys(dict)) {
+                const clsLower = String(cls).toLowerCase();
+                if (!lootPoolsByCls.has(clsLower)) addPool(clsLower, "other_loot");
+              }
+            }
+            // Convert Sets to sorted arrays
+            for (const [k, v] of lootPoolsByCls.entries()) {
+              const specific = POOL_ORDER.filter((id) => id !== "other_loot" && v.has(id));
+              lootPoolsByCls.set(k, specific.length ? specific : ["other_loot"]);
+            }
+            console.log(`Mapped ${lootPoolsByCls.size} ship components from Loot Verse (${D.build}).`);
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Loot Verse fetch skipped:", err.message);
+  }
+
   const keepTypes = new Set([
     "WeaponGun", "Shield", "PowerPlant", "Cooler", "QuantumDrive",
     "Missile", "MissileLauncher", "Radar", "JumpDrive", "LifeSupport",
@@ -213,6 +329,8 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       minPrice,
       shops
     };
+    const lvPools = clsKey ? lootPoolsByCls.get(clsKey) : null;
+    if (lvPools && lvPools.length) rec.lootPools = lvPools;
     if (itemTags.length) rec.tags = itemTags;
     if (itemReqTags.length) rec.reqTags = itemReqTags;
     const bpUuid = (uuid && bpMaps.byOutputUuid.get(uuid)) || (clsKey && bpMaps.byOutputClass.get(clsKey)) || "";
@@ -253,10 +371,22 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
       };
     } else if (tp === "QuantumDrive" && std.QuantumDrive) {
       const q = std.QuantumDrive;
+      let qFuelRate = 0;
+      for (const st of std.ResourceNetwork?.States || []) {
+        for (const d of st.Deltas || []) {
+          if (String(d.Resource || "").toLowerCase() === "quantumfuel" && Number(d.Rate) > 0) {
+            qFuelRate = Number(d.Rate);
+            break;
+          }
+        }
+        if (qFuelRate > 0) break;
+      }
+      const fuelCons = qFuelRate > 0 ? Math.round(qFuelRate * 1e9) / 1e3 : 0;
       rec.quantum = {
         speed: q.StandardJump?.DriveSpeed || q.StandardJump?.Speed || 0,
         spool: q.StandardJump?.SpoolUpTime || 0,
         cooldown: q.StandardJump?.CooldownTime || q.StandardJump?.Cooldown || 0,
+        fuelCons,
         fuelReq: q.QuantumFuelRequirement || q.FuelRequirement || 0,
         jumpRange: q.JumpRange || 0
       };
@@ -471,7 +601,7 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
   );
   fs.writeFileSync(
     path.join(OUT_DIR, "ship_items_catalog.json"),
-    JSON.stringify({ patch: "latest-LIVE", syncedAt, shopSource: "FleetYards API v1", count: idxItems.length, items: idxItems }),
+    JSON.stringify({ patch: "latest-LIVE", syncedAt, shopSource: "FleetYards API v1", hasLootVerse: lootPoolsByCls.size > 0, count: idxItems.length, items: idxItems }),
     "utf8"
   );
   console.log(`Wrote ${cleanShips.length} ships & ${idxItems.length} ship items.`);

@@ -498,63 +498,140 @@ export function autoBuildShip(ship, itemMaps, rule) {
 
   // 4. Quantum Drive
   const qdSlots = slots.filter((s) => s.category === "QuantumDrive" && s.editable);
-  if (rule.qtStrategy !== "keep_stock" && qdSlots.length) {
+  const qtStrat = rule.qtStrategy === "stealth" ? "range_stealth" : (rule.qtStrategy || "balanced");
+  if (qtStrat !== "keep_stock" && qdSlots.length) {
     for (const s of qdSlots) {
-      let cands = getCandidatesForSlot("QuantumDrive", s.size, itemMaps, src, s, ship, false);
-      if (rule.qtStrategy === "stealth") {
-        const st = cands.filter((x) => x.itemClass === "Stealth");
-        if (st.length) cands = st;
-        cands.sort((a, b) => (a.grade || 9) - (b.grade || 9) || (a.emMax || 0) - (b.emMax || 0));
-      } else if (rule.qtStrategy === "fastest") {
-        cands.sort((a, b) => (a.grade || 9) - (b.grade || 9) || (a.quantum?.spool || 99) - (b.quantum?.spool || 99));
+      let cands;
+      if (qtStrat === "military") {
+        // Ignore allowedSources for Military strategy; pick best Military QD for this size
+        const allQds = getCandidatesForSlot("QuantumDrive", s.size, itemMaps, "all", s, ship, false);
+        const mil = allQds.filter((x) => x.itemClass === "Military");
+        if (mil.length) {
+          cands = mil.sort((a, b) =>
+            (a.grade || 9) - (b.grade || 9) ||
+            (a.quantum?.spool || 99) - (b.quantum?.spool || 99) ||
+            (b.quantum?.speed || 0) - (a.quantum?.speed || 0)
+          );
+        } else {
+          cands = getCandidatesForSlot("QuantumDrive", s.size, itemMaps, src, s, ship, false)
+            .sort((a, b) => (a.quantum?.spool || 99) - (b.quantum?.spool || 99) || (b.quantum?.speed || 0) - (a.quantum?.speed || 0));
+        }
       } else {
-        // balanced: Civilian Grade A (Atlas / Hemera) or Military A if allowed
-        cands.sort((a, b) => {
-          const bonusA = a.itemClass === "Civilian" && a.grade === 1 ? 100 : a.itemClass === "Military" && a.grade === 1 ? 110 : 0;
-          const bonusB = b.itemClass === "Civilian" && b.grade === 1 ? 100 : b.itemClass === "Military" && b.grade === 1 ? 110 : 0;
-          return bonusB - bonusA || (a.grade || 9) - (b.grade || 9) || (a.quantum?.spool || 99) - (b.quantum?.spool || 99);
-        });
+        cands = getCandidatesForSlot("QuantumDrive", s.size, itemMaps, src, s, ship, false);
+        if (qtStrat === "range_stealth") {
+          cands.sort((a, b) =>
+            (a.quantum?.fuelCons || 9999) - (b.quantum?.fuelCons || 9999) ||
+            (a.itemClass === "Stealth" ? 0 : 1) - (b.itemClass === "Stealth" ? 0 : 1) ||
+            (a.emMax || 0) - (b.emMax || 0) ||
+            (b.quantum?.speed || 0) - (a.quantum?.speed || 0)
+          );
+        } else if (qtStrat === "fastest") {
+          cands.sort((a, b) =>
+            (b.quantum?.speed || 0) - (a.quantum?.speed || 0) ||
+            (a.quantum?.spool || 99) - (b.quantum?.spool || 99) ||
+            (a.quantum?.fuelCons || 9999) - (b.quantum?.fuelCons || 9999)
+          );
+        } else {
+          // balanced: Civilian Grade A (Atlas / Hemera / Erebos) first, otherwise highest Efficiency (Speed / Consumption)
+          cands.sort((a, b) => {
+            const civA = (a.itemClass === "Civilian" && a.grade === 1) ? 1 : 0;
+            const civB = (b.itemClass === "Civilian" && b.grade === 1) ? 1 : 0;
+            if (civB !== civA) return civB - civA;
+            const effA = computeQdMetrics(a, ship).efficiency;
+            const effB = computeQdMetrics(b, ship).efficiency;
+            if (Math.abs(effB - effA) > 0.05) return effB - effA;
+            return (b.quantum?.speed || 0) - (a.quantum?.speed || 0) || (a.quantum?.spool || 99) - (b.quantum?.spool || 99);
+          });
+        }
       }
       if (cands[0]) s.item = cands[0];
     }
   }
 
-  // 5. Coolers (Stealth EM or Sufficient-First + Remove Redundant 2nd Cooler)
+  // 5. Coolers (Stealth EM OR Min-Power-Pip optimizer comparing 1-cooler vs all-coolers)
   const coolSlots = slots.filter((s) => s.category === "Cooler" && s.editable);
+  const optimizeCoolersMinPips = () => {
+    if (!coolSlots.length) return;
+    const ref = coolSlots[0];
+    const allowedCands = getCandidatesForSlot("Cooler", ref.size, itemMaps, src, ref, ship, false);
+    const poolMap = new Map();
+    for (const c of allowedCands) poolMap.set(c.className, c);
+    for (const s of coolSlots) {
+      if (s.stockItem && !poolMap.has(s.stockItem.className)) poolMap.set(s.stockItem.className, s.stockItem);
+    }
+    const candList = [...poolMap.values()];
+    if (!candList.length) return;
+
+    const countsToTry = (rule.removeRedundantCooler && coolSlots.length >= 2)
+      ? [1, coolSlots.length]
+      : [coolSlots.length];
+
+    let bestChoice = null;
+    for (const count of countsToTry) {
+      for (const cand of candList) {
+        const isStock = coolSlots.slice(0, count).every((s) => s.stockItem && s.stockItem.className === cand.className);
+        for (let i = 0; i < coolSlots.length; i++) {
+          coolSlots[i].item = cand;
+          coolSlots[i].removed = i >= count;
+        }
+        const sim = simulatePower(ship, slots, itemMaps, rule, "scm");
+        const rec = {
+          cand,
+          count,
+          isStock,
+          ok: sim.coolingPct >= 100,
+          coolPips: sim.pips.cooling || 99,
+          coolPct: sim.coolingPct || 0,
+          emMin: cand.emMin || 0,
+          price: isStock ? 0 : (cand.minPrice || 0) * count
+        };
+        const better = !bestChoice ||
+          (rec.ok && !bestChoice.ok) ||
+          (rec.ok === bestChoice.ok && (
+            rec.ok
+              ? (rec.coolPips < bestChoice.coolPips ||
+                 (rec.coolPips === bestChoice.coolPips && rec.count < bestChoice.count) ||
+                 (rec.coolPips === bestChoice.coolPips && rec.count === bestChoice.count && rule.keepStockCooler && rec.isStock && !bestChoice.isStock) ||
+                 (rec.coolPips === bestChoice.coolPips && rec.count === bestChoice.count && (!rule.keepStockCooler || rec.isStock === bestChoice.isStock) && (rec.emMin < bestChoice.emMin || (rec.emMin === bestChoice.emMin && rec.price < bestChoice.price))))
+              : (rec.coolPct > bestChoice.coolPct || (rec.coolPct === bestChoice.coolPct && rec.coolPips < bestChoice.coolPips))
+          ));
+        if (better) bestChoice = rec;
+      }
+    }
+    if (bestChoice) {
+      for (let i = 0; i < coolSlots.length; i++) {
+        coolSlots[i].item = bestChoice.cand;
+        coolSlots[i].removed = i >= bestChoice.count;
+      }
+    }
+  };
+
   if (coolSlots.length) {
-    if (rule.stealthDualMode || !rule.keepStockCooler) {
+    if (rule.stealthDualMode) {
       for (const s of coolSlots) {
         let cands = getCandidatesForSlot("Cooler", s.size, itemMaps, src, s, ship, false);
-        if (rule.stealthDualMode) {
-          cands.sort((a, b) => (a.emMin || 9999) - (b.emMin || 9999) || (a.pwrMax || 9) - (b.pwrMax || 9) || (b.coolGen || 0) - (a.coolGen || 0) || (a.minPrice || 0) - (b.minPrice || 0));
-        } else {
-          cands.sort((a, b) => (a.pwrMax || 9) - (b.pwrMax || 9) || (b.coolGen || 0) - (a.coolGen || 0));
-        }
-        // Keep stock if stock has identical emMin & coolGen & pwrMax
+        cands.sort((a, b) => (a.emMin || 9999) - (b.emMin || 9999) || (a.pwrMax || 9) - (b.pwrMax || 9) || (b.coolGen || 0) - (a.coolGen || 0) || (a.minPrice || 0) - (b.minPrice || 0));
         if (cands[0] && s.stockItem && s.stockItem.emMin <= cands[0].emMin && s.stockItem.pwrMax <= cands[0].pwrMax && s.stockItem.coolGen >= cands[0].coolGen) {
           s.item = s.stockItem;
         } else if (cands[0]) {
           s.item = cands[0];
         }
       }
-    }
-    // Check removing redundant 2nd cooler
-    if (rule.removeRedundantCooler && coolSlots.length >= 2) {
-      const sortedC = [...coolSlots].sort((a, b) => (b.item?.coolGen || 0) - (a.item?.coolGen || 0));
-      const best = sortedC[0];
-      // Simulate with only best cooler
-      for (let i = 1; i < sortedC.length; i++) sortedC[i].removed = true;
-      const simTest = simulatePower(ship, slots, itemMaps, rule, "scm");
-      if (simTest.coolingPct < 90) {
-        for (let i = 1; i < sortedC.length; i++) sortedC[i].removed = false;
+      if (rule.removeRedundantCooler && coolSlots.length >= 2) {
+        const sortedC = [...coolSlots].sort((a, b) => (b.item?.coolGen || 0) - (a.item?.coolGen || 0));
+        for (let i = 1; i < sortedC.length; i++) sortedC[i].removed = true;
+        const simTest = simulatePower(ship, slots, itemMaps, rule, "scm");
+        if (simTest.coolingPct < 90) {
+          for (let i = 1; i < sortedC.length; i++) sortedC[i].removed = false;
+        }
       }
+    } else {
+      optimizeCoolersMinPips();
     }
   }
 
-  // 6. Radar (initial pass before PP sizing; S5+ / max_aim re-optimized after PP is finalized)
+  // 6. Radar (initial pass before PP sizing; re-optimized at Step 8 after PP & Coolers are finalized)
   const radarSlots = slots.filter((s) => s.category === "Radar" && s.editable);
-  const shipSize = Number(ship.size || 2);
-  const useMaxAimRemaining = rule.radarStrategy === "max_aim" || (rule.radarApplyBelowS5Only && shipSize >= 5);
   if (radarSlots.length && rule.radarStrategy !== "keep_stock") {
     for (const s of radarSlots) {
       const cands = getCandidatesForSlot("Radar", s.size, itemMaps, src, s, ship, false);
@@ -562,18 +639,9 @@ export function autoBuildShip(ship, itemMaps, rule) {
       if (rule.radarStrategy === "lowest_em") {
         cands.sort((a, b) => (Math.ceil(a.pwrMin || 1) - Math.ceil(b.pwrMin || 1)) || (a.emMin || 9999) - (b.emMin || 9999) || (b.radar?.AimAssist?.DistanceMaxAssignment || 0) - (a.radar?.AimAssist?.DistanceMaxAssignment || 0));
         if (cands[0]) s.item = cands[0];
-      } else if (useMaxAimRemaining) {
+      } else {
         const bestR = findBestRadarForSlot(ship, slots, s, itemMaps, rule, src);
         if (bestR?.item) s.item = bestR.item;
-      } else {
-        // low_pip_high_aim: check if power is tight (Engines < max); if tight, pick MinPwr=1 with highest AimAssist; else lowest MaxPwr with highest AimAssist
-        const prelim = simulatePower(ship, slots, itemMaps, rule, "scm");
-        if (prelim.pips.engines < prelim.max.engines) {
-          cands.sort((a, b) => (Math.ceil(a.pwrMin || 1) - Math.ceil(b.pwrMin || 1)) || (b.radar?.AimAssist?.DistanceMaxAssignment || 0) - (a.radar?.AimAssist?.DistanceMaxAssignment || 0) || (a.minPrice || 0) - (b.minPrice || 0));
-        } else {
-          cands.sort((a, b) => (a.pwrMax || 9) - (b.pwrMax || 9) || (b.radar?.AimAssist?.DistanceMaxAssignment || 0) - (a.radar?.AimAssist?.DistanceMaxAssignment || 0));
-        }
-        if (cands[0]) s.item = cands[0];
       }
     }
   }
@@ -612,8 +680,13 @@ export function autoBuildShip(ship, itemMaps, rule) {
     }
   }
 
-  // 8. Final pass: re-optimize Radar for max actual Aim-Assist under finalized Power Plant remaining pips
-  if (radarSlots.length && rule.radarStrategy !== "keep_stock" && useMaxAimRemaining) {
+  // 7.5 Final pass: re-optimize Coolers under finalized Power Plant coolant demand (non-stealth)
+  if (coolSlots.length && !rule.stealthDualMode) {
+    optimizeCoolersMinPips();
+  }
+
+  // 8. Final pass: re-optimize Radar under finalized Power Plant & Cooler remaining pips
+  if (radarSlots.length && rule.radarStrategy !== "keep_stock" && rule.radarStrategy !== "lowest_em") {
     for (const s of radarSlots) {
       const bestR = findBestRadarForSlot(ship, slots, s, itemMaps, rule, src);
       if (bestR?.item) s.item = bestR.item;
@@ -623,85 +696,119 @@ export function autoBuildShip(ship, itemMaps, rule) {
   return slots;
 }
 
-// Find the Radar that achieves the highest ACTUAL Aim-Assist under the ship's real remaining power pips
+// Find the Radar that achieves the highest ACTUAL Aim-Assist WITHOUT stealing power from higher-priority systems
 export function findBestRadarForSlot(ship, slots, radarSlot, itemMaps, rule, allowedSources = null) {
   if (!ship || !radarSlot || !radarSlot.editable) return null;
   const src = allowedSources || rule?.allowedSources || ["shop"];
   const cands = getCandidatesForSlot("Radar", radarSlot.size, itemMaps, src, radarSlot, ship, false);
   if (!cands.length) return null;
 
+  // Determine which systems have higher priority than radar in SCM
+  let prioOrder = Array.isArray(rule?.powerPriority) && rule.powerPriority.length === 5
+    ? [...rule.powerPriority]
+    : ["shields", "weapons", "cooling", "engines", "radar"];
+  if (rule?.largeShipEngineLowest !== false && Number(ship?.size || 0) >= 5) {
+    prioOrder = [...prioOrder.filter((k) => k !== "engines"), "engines"];
+  }
+  const radarIdx = prioOrder.indexOf("radar");
+  const higherPrio = radarIdx > 0 ? prioOrder.slice(0, radarIdx) : [];
+
   const origItem = radarSlot.item;
   const origRemoved = radarSlot.removed;
-  let best = null;
+
+  // Evaluate all candidates first to know the maximum achievable higher-priority power (no-steal baseline)
+  const evals = [];
   for (const cand of cands) {
     radarSlot.item = cand;
     radarSlot.removed = false;
     const sim = simulatePower(ship, slots, itemMaps, rule, "scm");
-    const rec = {
+    const higherPips = higherPrio.reduce((a, k) => a + (Number(sim.pips[k]) || 0), 0);
+    const coolOk = (sim.coolingPct || 0) >= 100 ? 1 : 0;
+    evals.push({
       item: cand,
       aim: sim.aimAssist || 0,
       deficit: sim.coreDeficit || 0,
-      eng: sim.pips.engines || 0,
+      coolOk,
+      higherPips,
       rPips: sim.pips.radar || 0,
+      emMin: cand.emMin || 0,
       price: cand.minPrice || 0
-    };
-    if (!best) {
-      best = rec;
-    } else {
-      const cmp =
-        (rec.aim - best.aim) ||
-        (best.deficit - rec.deficit) ||
-        (rec.eng - best.eng) ||
-        (best.rPips - rec.rPips) ||
-        (best.price - rec.price);
-      if (cmp > 0) best = rec;
-    }
+    });
   }
+
   radarSlot.item = origItem;
   radarSlot.removed = origRemoved;
-  return best;
+
+  // Best candidate: 1) lowest coreDeficit, 2) cooling >= 100%, 3) NEVER steal pips from higher-priority systems,
+  // 4) highest actual Aim-Assist, 5) fewest radar pips, 6) lowest EM, 7) cheapest price
+  evals.sort((a, b) =>
+    (a.deficit - b.deficit) ||
+    (b.coolOk - a.coolOk) ||
+    (b.higherPips - a.higherPips) ||
+    (b.aim - a.aim) ||
+    (a.rPips - b.rPips) ||
+    (a.emMin - b.emMin) ||
+    (a.price - b.price)
+  );
+  return evals[0] || null;
 }
 
-// Find the Cooler that meets >= 100% cooling demand with the LEAST cooling pips used (and lowest EM/price tie-break)
+// Optimize ALL editable Cooler slots together (1..N active coolers) to meet >= 100% cooling with the LEAST cooling pips
 export function findBestCoolerForSlot(ship, slots, targetSlots, itemMaps, rule, allowedSources = null) {
-  const list = Array.isArray(targetSlots) ? targetSlots : [targetSlots];
+  const allCoolers = slots.filter((s) => s.category === "Cooler" && s.editable);
+  const list = allCoolers.length ? allCoolers : (Array.isArray(targetSlots) ? targetSlots : [targetSlots]);
   const ref = list[0];
   if (!ship || !ref || !ref.editable) return null;
   const src = allowedSources || rule?.allowedSources || ["shop"];
-  const cands = getCandidatesForSlot("Cooler", ref.size, itemMaps, src, ref, ship, false);
+  const allowedCands = getCandidatesForSlot("Cooler", ref.size, itemMaps, src, ref, ship, false);
+  const poolMap = new Map();
+  for (const c of allowedCands) poolMap.set(c.className, c);
+  for (const s of list) {
+    if (s.stockItem && !poolMap.has(s.stockItem.className)) poolMap.set(s.stockItem.className, s.stockItem);
+  }
+  const cands = [...poolMap.values()];
   if (!cands.length) return null;
 
   const origState = list.map((s) => ({ s, item: s.item, removed: s.removed }));
+  const countsToTry = [];
+  for (let c = 1; c <= list.length; c++) countsToTry.push(c);
+
   let best = null;
-  for (const cand of cands) {
-    for (const s of list) {
-      s.item = cand;
-      s.removed = false;
-    }
-    const sim = simulatePower(ship, slots, itemMaps, rule, "scm");
-    const meets = sim.coolingPct >= 100 ? 1 : 0;
-    const isStock = ref.stockItem && cand.className === ref.stockItem.className ? 1 : 0;
-    const rec = {
-      item: cand,
-      meets,
-      coolPct: sim.coolingPct || 0,
-      coolPips: sim.pips.cooling || 0,
-      em: sim.estEm || 0,
-      coolGen: Number(cand.coolGen) || 0,
-      isStock,
-      price: cand.minPrice || 0
-    };
-    if (!best) {
-      best = rec;
-    } else {
-      const cmp =
-        (rec.meets - best.meets) ||
-        (rec.meets ? (best.coolPips - rec.coolPips) : (rec.coolPct - best.coolPct)) ||
-        (best.em - rec.em) ||
-        (rec.coolGen - best.coolGen) ||
-        (rec.isStock - best.isStock) ||
-        (best.price - rec.price);
-      if (cmp > 0) best = rec;
+  for (const count of countsToTry) {
+    for (const cand of cands) {
+      const isStock = list.slice(0, count).every((s) => s.stockItem && s.stockItem.className === cand.className) ? 1 : 0;
+      for (let i = 0; i < list.length; i++) {
+        list[i].item = cand;
+        list[i].removed = i >= count;
+      }
+      const sim = simulatePower(ship, slots, itemMaps, rule, "scm");
+      const meets = sim.coolingPct >= 100 ? 1 : 0;
+      const rec = {
+        item: cand,
+        count,
+        slots: list,
+        meets,
+        coolPct: sim.coolingPct || 0,
+        coolLoadPct: sim.coolingLoadPct,
+        coolPips: sim.pips.cooling || 0,
+        em: sim.estEm || 0,
+        coolGen: Number(cand.coolGen) || 0,
+        isStock,
+        price: isStock ? 0 : (cand.minPrice || 0) * count
+      };
+      if (!best) {
+        best = rec;
+      } else {
+        const cmp =
+          (rec.meets - best.meets) ||
+          (rec.meets ? (best.coolPips - rec.coolPips) : (rec.coolPct - best.coolPct)) ||
+          (best.count - rec.count) ||
+          (rule?.keepStockCooler ? (rec.isStock - best.isStock) : 0) ||
+          (best.em - rec.em) ||
+          (rec.coolGen - best.coolGen) ||
+          (best.price - rec.price);
+        if (cmp > 0) best = rec;
+      }
     }
   }
   for (const o of origState) {
@@ -722,14 +829,16 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const radarSlots = active.filter((s) => s.category === "Radar");
 
   const stockMaxSeg = ship.power?.MaxSegments || {};
-  const stockPPs = slots.filter((s) => s.category === "PowerPlant" && s.stockItem).map((s) => s.stockItem);
-  const stockPwrRaw = stockPPs.reduce((a, x) => a + (Number(x.pwrGen) || 0), 0);
-  const stockShipGen = Number(ship.power?.GenerationSegments || stockPwrRaw || 16);
-  const ppScale = stockPwrRaw > 0 ? stockShipGen / stockPwrRaw : 1;
-
+  // Exact Star Citizen 4.x multi-powerplant formula (verified 72/72 multi-PP ships, 0 mismatches):
+  // Total = sum(round(pwrGen_i / n)) + (n - 1) * sum(size_i)
   const actPwrRaw = ppSlots.reduce((a, s) => a + (Number(s.item.pwrGen) || 0), 0);
-  const allStockPP = ppSlots.length === stockPPs.length && ppSlots.every((s) => s.item === s.stockItem);
-  const totalGen = allStockPP ? Math.round(stockShipGen) : Math.floor(actPwrRaw * ppScale + 0.001);
+  const nPP = ppSlots.length;
+  const totalGen = nPP === 0
+    ? 0
+    : nPP === 1
+      ? Math.round(Number(ppSlots[0].item.pwrGen) || 0)
+      : ppSlots.reduce((a, s) => a + Math.round((Number(s.item.pwrGen) || 0) / nPP), 0)
+        + (nPP - 1) * ppSlots.reduce((a, s) => a + (Number(s.item.size ?? s.size) || 0), 0);
 
   const wpnRaw = wpnSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0);
   const wpnPoolCap = Number(ship.wpnPoolMax > 0 ? ship.wpnPoolMax : Math.max(Number(stockMaxSeg.WeaponGun || 4), 4));
@@ -826,7 +935,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     return rem - left;
   };
 
-  const ppCoolDemand = actPwrRaw > 0 ? actPwrRaw : totalGen;
+  const ppCoolDemand = totalGen;
   if (manualPips) {
     pips = { ...pips, ...manualPips };
     let sumCool = 0;
@@ -886,7 +995,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
         const extra = Math.min(maxEng - pips.engines, rem);
         if (extra > 0) { pips.engines += extra; rem -= extra; }
       } else if (k === "cooling") {
-        // Only allocate minimum cooling needed for >= 100% cooling capacity (keep spare coolers OFF if unnecessary)
+        // Only allocate minimum cooling needed for <= 100% cooling load (keep spare coolers OFF if unnecessary)
         const radarCoolEst = isLargeShipEngLowest ? maxRadar : minRadar;
         const estTarget = Math.max(1, ppCoolDemand + maxShd + radarCoolEst + pips.life);
         const coolUsed = allocateCoolers(estTarget, rem);
@@ -909,16 +1018,17 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   }, 0);
   const coolDemand = Math.max(1, ppCoolDemand + pips.shields + pips.radar + pips.life + pips.quantum);
   const coolingPct = Math.round((coolGenTotal / coolDemand) * 100);
+  const coolingLoadPct = coolGenTotal > 0 ? Math.round((coolDemand / coolGenTotal) * 100) : null;
   const coolDeficit = coolGenTotal < coolDemand ? 1 : 0;
   const coreDeficit = mode === "scm" ? (maxShd - pips.shields) + (maxWpn - pips.weapons) + coolDeficit : 0;
 
-  // Aim assist estimate
+  // Aim assist estimate (Star Citizen 4.x / Erkul linear interpolation by pips.radar / maxRadar)
   const aMin = Number(radarItem?.radar?.AimAssist?.DistanceMinAssignment || 1000);
   const aMax = Number(radarItem?.radar?.AimAssist?.DistanceMaxAssignment || 1500);
   const aimAssist = pips.radar <= 0
     ? 0
-    : maxRadar > minRadar
-      ? Math.round(aMin + (aMax - aMin) * ((pips.radar - minRadar) / (maxRadar - minRadar)))
+    : maxRadar > 0
+      ? Math.round(aMin + (aMax - aMin) * Math.min(1, pips.radar / maxRadar))
       : Math.round(aMax);
 
   // Exact Star Citizen 4.x / Erkul idle EM formula (with ship Armor Electromagnetic multiplier)
@@ -967,7 +1077,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     estIr = Math.round(sumIrMax * loadRatio * irMult);
   }
 
-  return { mode, totalGen, used, spare, coreDeficit, pips, max, pipBlocks, coolerCols, minRadar, coolingPct, coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, estIr, wpnEfficiency };
+  return { mode, totalGen, used, spare, coreDeficit, pips, max, pipBlocks, coolerCols, minRadar, coolingPct, coolingLoadPct, coolDemand: Math.round(coolDemand), coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, estIr, wpnEfficiency };
 }
 
 export function computeWeaponCapStats(item, wpnEfficiency = 1) {
@@ -1034,11 +1144,74 @@ export function computeHeadlineStats(ship, slots, wpnEfficiency = 1, simPips = n
   const qd = active.find((s) => s.category === "QuantumDrive" && s.item)?.item || null;
   const qtSpool = qd?.quantum?.spool || 0;
   const qtSpeedKm = qd?.quantum?.speed ? Math.round(qd.quantum.speed / 1000) : 0;
+  const qdM = computeQdMetrics(qd, ship);
 
-  return { burstDps, sustainedDps, alpha, vels, hasEnergyCap, wpnOnline, shdOnline, wpnEffPct: Math.round(Math.max(0, Math.min(1, wpnEfficiency)) * 100), missileDmg, missileTotalCount, shieldHp, shieldRegen, qtName: qd?.name || "--", qtSpool, qtSpeedKm };
+  return { burstDps, sustainedDps, alpha, vels, hasEnergyCap, wpnOnline, shdOnline, wpnEffPct: Math.round(Math.max(0, Math.min(1, wpnEfficiency)) * 100), missileDmg, missileTotalCount, shieldHp, shieldRegen, qtName: qd?.name || "--", qtSpool, qtSpeedKm, qtFuelCons: qdM.fuelCons, qtEfficiency: qdM.efficiency, qtRangeGm: qdM.rangeGm };
 }
 
-// Exact Minimum-Stop Shopping Route Set-Cover Optimizer (or Cheapest)
+export function computeQdMetrics(qdItem, ship = null) {
+  const speed = Number(qdItem?.quantum?.speed) || 0;
+  const fuelCons = Number(qdItem?.quantum?.fuelCons) || 0;
+  const efficiency = (speed > 0 && fuelCons > 0) ? (speed / (fuelCons * 1e6)) : 0;
+  const qtFuel = Number(ship?.qtFuel) || 0;
+  const rangeGm = (qtFuel > 0 && fuelCons > 0) ? (qtFuel / fuelCons) : 0;
+  return { speed, fuelCons, efficiency, rangeGm };
+}
+
+// Classify a shop's geographic hierarchy (Solar System -> Planet System -> Hub -> Space Station vs Planet)
+function classifyShopGeo(hub = "", location = "") {
+  const h = String(hub || "").trim();
+  const loc = String(location || "").trim();
+  const firstSeg = (loc.split(">")[0] || "").trim();
+  const combined = `${firstSeg} | ${loc} | ${h}`;
+
+  let solar = "Stanton";
+  if (/^Nyx$/i.test(firstSeg) || /\b(Delamar|Levski|People's Service Station)\b/i.test(combined)) {
+    solar = "Nyx";
+  } else if (/^(Pyro|PYR\d|Bloom|Monox|Terminus|Ignis|Vatra|Adir|Fairo|Fuego|Vuur)/i.test(firstSeg) || /\b(Checkmate|Orbituary|Ruin Station|Patch City|Gaslight|Starlight Service|Rod's Fuel|Rat's Nest|Endgame|Dudley & Daughters|Megumi Refueling)\b/i.test(h)) {
+    solar = "Pyro";
+  } else if (/^(Stanton|microTech|Hurston|Crusader|ArcCorp|Yela|Cellin|Daymar|Lyria|Wala|ARC L|CRU L|HUR L|MIC L)/i.test(firstSeg)) {
+    solar = "Stanton";
+  }
+
+  // Planet / orbital system grouping (e.g., New Babbage + Port Tressler -> stanton:microtech)
+  let planet = `${solar.toLowerCase()}:${(firstSeg || h).toLowerCase()}`;
+  if (solar === "Stanton") {
+    if (/microTech|New Babbage|Port Tressler/i.test(combined) && !/MIC[\s-]L\d/i.test(combined)) planet = "stanton:microtech";
+    else if (/Crusader|Orison|Seraphim|Yela|Grim\s*HEX|Cellin|Daymar/i.test(combined) && !/CRU[\s-]L\d/i.test(combined)) planet = "stanton:crusader";
+    else if (/ArcCorp|Area18|Baijini|Lyria|Wala/i.test(combined) && !/ARC[\s-]L\d/i.test(combined)) planet = "stanton:arccorp";
+    else if (/Hurston|Lorville|Everus|Arial|Aberdeen|Magda|Ita/i.test(combined) && !/HUR[\s-]L\d/i.test(combined)) planet = "stanton:hurston";
+  } else if (solar === "Pyro") {
+    if (/Bloom|Orbituary|Bueno Ravine/i.test(combined)) planet = "pyro:bloom";
+    else if (/Monox|Jackson's Swap|Sunset Mesa/i.test(combined)) planet = "pyro:monox";
+    else if (/Terminus|Ruin Station/i.test(combined)) planet = "pyro:terminus";
+    else if (/Ignis|Ashland|Kabir's Post/i.test(combined)) planet = "pyro:ignis";
+  } else if (solar === "Nyx") {
+    if (/Delamar|Levski/i.test(combined)) planet = "nyx:delamar";
+  }
+
+  // Space station vs Planet city / surface outpost
+  const isStation = /\b(Station|Harbor|Point|Port Tressler|Grim\s*HEX|Gateway|Checkmate|Orbituary|Ruin Station|Patch City|Gaslight|Rod's|Rat's Nest|Endgame|Dudley|Megumi|Levski|L[1-5])\b/i.test(h) ||
+    /\b(L[1-5]|Gateway)\b/i.test(firstSeg);
+  const isPlanetCity = /\b(New Babbage|Orison|Area18|Lorville)\b/i.test(h);
+  const isPlanet = isPlanetCity || !isStation;
+
+  const solarRank = solar === "Stanton" ? 0 : (solar === "Pyro" ? 1 : 2);
+  return { solar, planet, isPlanet, solarRank };
+}
+
+function isBetterRoute(a, b) {
+  if (!b) return true;
+  if (a.solarCount !== b.solarCount) return a.solarCount < b.solarCount;
+  if (a.hubCount !== b.hubCount) return a.hubCount < b.hubCount;
+  if (a.planetCount !== b.planetCount) return a.planetCount < b.planetCount;
+  if (a.storeCount !== b.storeCount) return a.storeCount < b.storeCount;
+  if (a.planetHubCount !== b.planetHubCount) return a.planetHubCount < b.planetHubCount;
+  if (a.totalCost !== b.totalCost) return a.totalCost < b.totalCost;
+  return a.solarRankSum < b.solarRankSum;
+}
+
+// Exact Minimum-Stop Shopping Route Optimizer (Solar -> Hub -> Planet System -> Store -> Space Station -> Price -> Stanton)
 export function computeShoppingRoute(slots, strategy = "fewest_stops") {
   const needMap = new Map(); // itemName -> { item, qty }
   const lootList = new Map();
@@ -1085,75 +1258,161 @@ export function computeShoppingRoute(slots, strategy = "fewest_stops") {
     return { hubs, lines: lines.sort((a, b) => a.hub.localeCompare(b.hub)), totalCost, lootItems: [...lootList.values()] };
   }
 
-  // Build hub -> cheapest offer per item
+  // Build hub -> all store offers per item (keeps multiple stores at same hub so we can consolidate into 1 store!)
+  const hubGeo = new Map();
   const resolved = needed.map(({ item, qty }) => {
-    const offers = new Map();
+    const offersByHub = new Map();
     for (const sh of item.shops) {
       const h = sh.hub || sh.shop;
-      if (!offers.has(h) || sh.price < offers.get(h).price) offers.set(h, sh);
+      if (!hubGeo.has(h)) hubGeo.set(h, classifyShopGeo(h, sh.location));
+      if (!offersByHub.has(h)) offersByHub.set(h, []);
+      offersByHub.get(h).push(sh);
     }
-    return { item, qty, offers };
+    return { item, qty, offersByHub };
   });
 
-  const allHubs = [...new Set(resolved.flatMap((r) => [...r.offers.keys()]))];
+  const allHubs = [...new Set(resolved.flatMap((r) => [...r.offersByHub.keys()]))];
 
   function evalHubs(hubSet) {
+    // Count store coverage across all needed items within hubSet to consolidate into fewest stores
+    const storeCov = new Map();
+    for (const r of resolved) {
+      let covered = false;
+      const seenStore = new Set();
+      for (const h of hubSet) {
+        const list = r.offersByHub.get(h);
+        if (!list) continue;
+        covered = true;
+        for (const sh of list) {
+          const stKey = `${h}|${sh.shop}`;
+          if (!seenStore.has(stKey)) {
+            seenStore.add(stKey);
+            storeCov.set(stKey, (storeCov.get(stKey) || 0) + 1);
+          }
+        }
+      }
+      if (!covered) return null;
+    }
+
     let totalCost = 0;
     const lines = [];
+    const usedHubs = new Set();
+    const usedStores = new Set();
     for (const r of resolved) {
       let best = null;
+      let bestCov = -1;
+      let bestIsPlanet = true;
       for (const h of hubSet) {
-        const o = r.offers.get(h);
-        if (o && (!best || o.price < best.price)) best = o;
+        const list = r.offersByHub.get(h);
+        if (!list) continue;
+        const g = hubGeo.get(h);
+        for (const sh of list) {
+          const cov = storeCov.get(`${h}|${sh.shop}`) || 0;
+          const better = !best ||
+            cov > bestCov ||
+            (cov === bestCov && !g.isPlanet && bestIsPlanet) ||
+            (cov === bestCov && g.isPlanet === bestIsPlanet && sh.price < best.price);
+          if (better) {
+            best = sh;
+            bestCov = cov;
+            bestIsPlanet = g.isPlanet;
+          }
+        }
       }
       if (!best) return null;
+      const h = best.hub || best.shop;
+      usedHubs.add(h);
+      usedStores.add(`${h}|${best.shop}`);
       const subtotal = best.price * r.qty;
       totalCost += subtotal;
-      lines.push({ name: r.item.name, qty: r.qty, shop: best.shop, hub: best.hub, location: best.location, unitPrice: best.price, subtotal });
+      lines.push({ name: r.item.name, qty: r.qty, shop: best.shop, hub: h, location: best.location, unitPrice: best.price, subtotal });
     }
-    return { hubs: hubSet, lines, totalCost };
+
+    const finalHubs = [...usedHubs];
+    const solars = new Set();
+    const planets = new Set();
+    let planetHubCount = 0;
+    let solarRankSum = 0;
+    for (const h of finalHubs) {
+      const g = hubGeo.get(h) || classifyShopGeo(h, "");
+      solars.add(g.solar);
+      planets.add(g.planet);
+      if (g.isPlanet) planetHubCount++;
+      solarRankSum += g.solarRank;
+    }
+    return {
+      hubs: finalHubs,
+      lines,
+      totalCost,
+      solarCount: solars.size,
+      hubCount: finalHubs.length,
+      planetCount: planets.size,
+      storeCount: usedStores.size,
+      planetHubCount,
+      solarRankSum
+    };
   }
 
   let bestSol = null;
-  // Exact 1-hub
+  // Exact 1-hub (always solarCount === 1, hubCount === 1)
   for (const h1 of allHubs) {
     const ev = evalHubs([h1]);
-    if (ev && (!bestSol || ev.totalCost < bestSol.totalCost)) bestSol = ev;
+    if (ev && isBetterRoute(ev, bestSol)) bestSol = ev;
   }
   // Exact 2-hub
   if (!bestSol) {
     for (let i = 0; i < allHubs.length; i++) {
       for (let j = i + 1; j < allHubs.length; j++) {
         const ev = evalHubs([allHubs[i], allHubs[j]]);
-        if (ev && (!bestSol || ev.totalCost < bestSol.totalCost)) bestSol = ev;
+        if (ev && isBetterRoute(ev, bestSol)) bestSol = ev;
       }
     }
   }
-  // Exact 3-hub
-  if (!bestSol && allHubs.length <= 45) {
+  // Exact 3-hub (run if no 2-hub found, OR if best 2-hub crossed solar systems so we still look for single-solar 3-hub!)
+  if ((!bestSol || bestSol.solarCount > 1) && allHubs.length <= 45) {
+    const singleSolarOnly = !!bestSol;
     for (let i = 0; i < allHubs.length; i++) {
+      const s1 = hubGeo.get(allHubs[i])?.solar;
       for (let j = i + 1; j < allHubs.length; j++) {
+        if (singleSolarOnly && hubGeo.get(allHubs[j])?.solar !== s1) continue;
         for (let k = j + 1; k < allHubs.length; k++) {
+          if (singleSolarOnly && hubGeo.get(allHubs[k])?.solar !== s1) continue;
           const ev = evalHubs([allHubs[i], allHubs[j], allHubs[k]]);
-          if (ev && (!bestSol || ev.totalCost < bestSol.totalCost)) bestSol = ev;
+          if (ev && isBetterRoute(ev, bestSol)) bestSol = ev;
         }
       }
     }
   }
-  // Greedy fallback for 4+ hubs
+  // Greedy fallback for 4+ hubs (tries single-solar first, then all hubs; favors coverage + space stations)
   if (!bestSol) {
-    let unc = [...resolved];
-    const chosen = [];
-    while (unc.length) {
-      let bestH = null; let bestCnt = -1;
-      for (const h of allHubs) {
-        const cnt = unc.filter((u) => u.offers.has(h)).length;
-        if (cnt > bestCnt) { bestCnt = cnt; bestH = h; }
+    const runGreedy = (pool) => {
+      let unc = [...resolved];
+      const chosen = [];
+      const chosenPlanets = new Set();
+      while (unc.length) {
+        let bestH = null;
+        let bestScore = -Infinity;
+        for (const h of pool) {
+          const cnt = unc.filter((u) => u.offersByHub.has(h)).length;
+          if (cnt === 0) continue;
+          const g = hubGeo.get(h) || classifyShopGeo(h, "");
+          const score = cnt * 1000 + (chosenPlanets.has(g.planet) ? 100 : 0) + (!g.isPlanet ? 20 : 0) - g.solarRank * 2;
+          if (score > bestScore) { bestScore = score; bestH = h; }
+        }
+        if (!bestH) return null;
+        chosen.push(bestH);
+        const g = hubGeo.get(bestH);
+        if (g) chosenPlanets.add(g.planet);
+        unc = unc.filter((u) => !u.offersByHub.has(bestH));
       }
-      chosen.push(bestH);
-      unc = unc.filter((u) => !u.offers.has(bestH));
+      return evalHubs(chosen);
+    };
+    for (const sol of ["Stanton", "Pyro", "Nyx"]) {
+      const pool = allHubs.filter((h) => hubGeo.get(h)?.solar === sol);
+      const ev = runGreedy(pool);
+      if (ev && isBetterRoute(ev, bestSol)) bestSol = ev;
     }
-    bestSol = evalHubs(chosen);
+    if (!bestSol) bestSol = runGreedy(allHubs);
   }
 
   bestSol.lines.sort((a, b) => a.hub.localeCompare(b.hub) || a.shop.localeCompare(b.shop));

@@ -81,7 +81,7 @@ export const DEFAULT_PRESETS = [
     largestMissileRack: false,
     emMissilesS1S3: true,
     shieldStrategy: "high_hp_eff", // high_hp_eff | max_hp | stealth | keep_stock
-    qtStrategy: "balanced", // balanced | fastest | stealth | keep_stock
+    qtStrategy: "balanced", // balanced | fastest | range_stealth | military | keep_stock
     keepStockPP: true,
     keepStockCooler: true,
     removeRedundantCooler: true,
@@ -108,7 +108,7 @@ export const DEFAULT_PRESETS = [
     largestMissileRack: false,
     emMissilesS1S3: true,
     shieldStrategy: "high_hp_eff",
-    qtStrategy: "fastest",
+    qtStrategy: "balanced",
     keepStockPP: true,
     keepStockCooler: true,
     removeRedundantCooler: true,
@@ -134,7 +134,7 @@ export const DEFAULT_PRESETS = [
     largestMissileRack: false,
     emMissilesS1S3: true,
     shieldStrategy: "high_hp_eff",
-    qtStrategy: "stealth",
+    qtStrategy: "range_stealth",
     keepStockPP: false,
     keepStockCooler: false,
     removeRedundantCooler: true,
@@ -210,12 +210,16 @@ export function loadRules() {
       if (ws === "energy_dps" || ws === "energy_alpha_dps") ws = "energy_hybrid_95";
       else if (ws === "high_vel") { ws = "energy_hybrid_95"; if (wt === "any") wt = "rapid"; }
       else if (ws === "ballistic" || ws === "ballistic_alpha_dps") ws = "all_ballistic";
+      const qtStrat = p.qtStrategy === "stealth"
+        ? "range_stealth"
+        : (["balanced", "fastest", "range_stealth", "military", "keep_stock"].includes(p.qtStrategy) ? p.qtStrategy : "balanced");
       const merged = {
         ...cloneRule(DEFAULT_PRESETS[0]),
         ...p,
         name: (p.id === "stealth" && p.builtin && p.name === "雙模式隱匿 Stealth") ? "隱匿 Stealth" : (p.name || DEFAULT_PRESETS[0].name),
         weaponStrategy: ws,
         weaponTypePref: wt,
+        qtStrategy: qtStrat,
         nonPilotWeaponStrategy: ["remove_all", "keep_stock", "follow_main"].includes(p.nonPilotWeaponStrategy)
           ? p.nonPilotWeaponStrategy
           : "remove_all",
@@ -248,8 +252,43 @@ export function getItemStockShips(item) {
   return Array.isArray(item.stockShips) ? item.stockShips : [item.stockShips];
 }
 
+let lootVerseAvailable = false;
+
+export function setLootVerseAvailable(flag) {
+  lootVerseAvailable = !!flag;
+}
+
+function getItemLootPools(item) {
+  if (!item || !item.lootPools) return [];
+  return Array.isArray(item.lootPools) ? item.lootPools : [String(item.lootPools)];
+}
+
+export function isItemLootable(item) {
+  if (!item || item.buyable) return false;
+  if (lootVerseAvailable) {
+    return getItemLootPools(item).length > 0;
+  }
+  const dropLocs = getItemDropLocations(item);
+  return dropLocs.length > 0 || !item.craftable;
+}
+
 export function getItemDropLocations(item) {
   if (!item) return [];
+  const lp = getItemLootPools(item);
+  if (lootVerseAvailable) {
+    if (!lp.length) return [];
+    return lp
+      .filter((id) => id !== "other_loot")
+      .map((id) => SOURCE_BY_ID.get(id))
+      .filter(Boolean);
+  }
+  if (lp.length) {
+    const specific = lp
+      .filter((id) => id !== "other_loot")
+      .map((id) => SOURCE_BY_ID.get(id))
+      .filter(Boolean);
+    if (specific.length) return specific;
+  }
   const norm = String(item.name || "").trim().toLowerCase();
   if (!norm) return [];
   const out = [];
@@ -267,10 +306,15 @@ export function getItemSources(item) {
   const out = [];
   if (item.buyable) out.push("shop");
   if (item.craftable) out.push("craftable");
-  const dropLocs = getItemDropLocations(item);
-  for (const loc of dropLocs) out.push(loc.id);
-  if (!item.buyable && dropLocs.length === 0) {
-    out.push("other_loot");
+  const lp = getItemLootPools(item);
+  if (lootVerseAvailable) {
+    for (const id of lp) out.push(id);
+  } else {
+    const dropLocs = getItemDropLocations(item);
+    for (const loc of dropLocs) out.push(loc.id);
+    if (!item.buyable && dropLocs.length === 0) {
+      out.push("other_loot");
+    }
   }
   return out;
 }
@@ -289,12 +333,17 @@ export function getItemSourceBadges(item) {
     badges.push(SOURCE_BY_ID.get("shop"));
   } else {
     const dropLocs = getItemDropLocations(item);
+    const lp = getItemLootPools(item);
     if (dropLocs.length) {
       badges.push(...dropLocs);
+    } else if (lootVerseAvailable && lp.includes("other_loot")) {
+      badges.push(SOURCE_BY_ID.get("other_loot"));
     } else if (item.craftable) {
       badges.push(SOURCE_BY_ID.get("craftable"));
-    } else {
+    } else if (!lootVerseAvailable) {
       badges.push(SOURCE_BY_ID.get("other_loot"));
+    } else {
+      badges.push({ id: "stock_only", label: "僅限艦船原廠（無商店／無掉落）", short: "僅原廠", kind: "muted" });
     }
   }
   return badges;
@@ -345,6 +394,11 @@ export function getCstoneUrl(item) {
   const id = item?.uuid || item?.bpUuid || "";
   if (!id) return "";
   return `https://finder.cstone.space/Search/${encodeURIComponent(id)}`;
+}
+
+export function getLootVerseUrl(item) {
+  if (!item?.className) return "";
+  return `https://loot-verse.com/#item-${encodeURIComponent(String(item.className).toLowerCase())}`;
 }
 
 export function getFleetYardsBlueprintUrl(item) {

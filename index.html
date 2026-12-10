@@ -10,7 +10,7 @@
 </head>
 <body>
   <div class="app-shell">
-    <!-- Top Bar -->
+    <!-- Top Bar (Sticky) -->
     <header class="topbar">
       <div class="topbar-head">
         <div class="topbar-left">
@@ -27,32 +27,33 @@
         </div>
         <nav class="site-nav" aria-label="主要功能切換">
           <button id="btn-site-update" type="button" class="btn btn-sm btn-update-ready hidden">✨ 有新版本，點擊重新載入</button>
+          <div class="search-wrap nav-search-wrap">
+            <input id="global-search" type="search" placeholder="搜尋藍圖、物品、地點..." autocomplete="off" />
+          </div>
           <div class="site-nav-group">
             <a href="./index.html" class="site-nav-btn active" aria-current="page">Log 儀表板</a>
             <a href="./loadout.html" class="site-nav-btn">艦船配裝器</a>
           </div>
         </nav>
       </div>
-      <div class="topbar-actions">
-        <div class="search-wrap">
-          <input id="global-search" type="search" placeholder="搜尋藍圖、物品、地點..." autocomplete="off" />
-        </div>
-        <button id="btn-connect" class="btn btn-primary" title="選擇 D:\RSI\Game\StarCitizen\LIVE 資料夾">
-          選擇 LIVE 資料夾
-        </button>
-        <input id="dir-fallback-input" type="file" webkitdirectory directory multiple class="hidden" />
-        <button id="btn-sync" class="btn btn-secondary hidden" title="增量掃描新 log 與即時 Game.log">
-          ↻ 立即更新
-        </button>
-        <label id="auto-watch-wrap" class="toggle-label hidden" title="每 5 分鐘自動檢查 Game.log 與 logbackups 是否有更新">
-          <input id="toggle-auto-watch" type="checkbox" checked />
-          <span>自動監控 (5m)</span>
-        </label>
-        <button id="btn-export-backup" class="btn btn-secondary btn-sm" title="匯出個人手動勾選與隱藏設定備份">匯出備份</button>
-        <button id="btn-import-backup" class="btn btn-secondary btn-sm" title="匯入個人設定備份 JSON">匯入備份</button>
-        <input id="file-import-backup" type="file" accept=".json" class="hidden" />
-      </div>
     </header>
+
+    <div class="topbar-actions topbar-subbar">
+      <button id="btn-connect" class="btn btn-primary" title="選擇 D:\RSI\Game\StarCitizen\LIVE 資料夾">
+        選擇 LIVE 資料夾
+      </button>
+      <input id="dir-fallback-input" type="file" webkitdirectory directory multiple class="hidden" />
+      <button id="btn-sync" class="btn btn-secondary hidden" title="增量掃描新 log 與即時 Game.log">
+        ↻ 立即更新
+      </button>
+      <label id="auto-watch-wrap" class="toggle-label hidden" title="每 5 分鐘自動檢查 Game.log 與 logbackups 是否有更新">
+        <input id="toggle-auto-watch" type="checkbox" checked />
+        <span>自動監控 (5m)</span>
+      </label>
+      <button id="btn-export-backup" class="btn btn-secondary btn-sm" title="匯出個人手動勾選與隱藏設定備份">匯出備份</button>
+      <button id="btn-import-backup" class="btn btn-secondary btn-sm" title="匯入個人設定備份 JSON">匯入備份</button>
+      <input id="file-import-backup" type="file" accept=".json" class="hidden" />
+    </div>
 
     <!-- Onboarding Banner (shown when no logs loaded yet or handle needs reconnect) -->
     <div id="connect-banner" class="connect-banner hidden">

@@ -48,9 +48,9 @@ const LOCATION_ALIASES = new Map(
     nyx_levski: "Levski (Delamar / Nyx)",
     nyx_kaboos: "QV / Breaker Station (Nyx Kaboos)",
     asteroidclusterbase_nyx_social_keeger_001: "People's Service Station Alpha (Nyx)",
-    asteroidclusterbase_nyx_social_keeger_002: "People's Service Station Beta (Nyx)",
-    asteroidclusterbase_nyx_social_keeger_003: "People's Service Station Gamma (Nyx)",
-    asteroidclusterbase_nyx_social_keeger_004: "People's Service Station Delta / Keeger 004 (Nyx)",
+    asteroidclusterbase_nyx_social_keeger_002: "People's Service Station Delta (Nyx)",
+    asteroidclusterbase_nyx_social_keeger_003: "People's Service Station Theta (Nyx)",
+    asteroidclusterbase_nyx_social_keeger_004: "People's Service Station Lambda (Nyx)",
     // Gateways
     rr_jp_stantonpyro: "Stanton-Pyro Gateway",
     rr_jp_stantonmagnus: "Stanton-Magnus Gateway",
@@ -81,6 +81,9 @@ const RX_MINING = /^(Stanton\d[a-d]?)_(?:HurdynMining|ShubinMining|Shubin|Rayari
 
 export const PRIMARY_RESIDENCES = [
   { code: "AsteroidClusterBase_Nyx_Social_Keeger_001", label: "People's Service Station Alpha (Nyx)" },
+  { code: "AsteroidClusterBase_Nyx_Social_Keeger_002", label: "People's Service Station Delta (Nyx)" },
+  { code: "AsteroidClusterBase_Nyx_Social_Keeger_003", label: "People's Service Station Theta (Nyx)" },
+  { code: "AsteroidClusterBase_Nyx_Social_Keeger_004", label: "People's Service Station Lambda (Nyx)" },
   { code: "Nyx_Levski", label: "Levski (Delamar / Nyx)" },
   { code: "Stanton4_NewBabbage", label: "New Babbage (microTech / Stanton)" },
   { code: "Stanton2_Orison", label: "Orison (Crusader / Stanton)" },
