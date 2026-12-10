@@ -43,6 +43,7 @@ async function buildBlueprints() {
     list.push({
       id: bpUuid || it.Key || norm,
       outputUuid: o.UUID || "",
+      outputClass: o.Class || "",
       name: clean,
       normalizedName: norm,
       category: o.Type || it.Kind || "未分類",
@@ -489,15 +490,18 @@ async function buildContractRewards() {
     const all = [...(merged.contracts || []), ...(merged.legacyContracts || [])];
     const exactAgg = new Map();
     const tplAgg = new Map();
+    const locKeys = {};
 
     const normTitle = (s) => String(s || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     for (const c of all) {
-      const uec = Math.round(Number(c.rewardUEC) || 0);
-      if (uec <= 0) continue;
       const raw = normTitle(c.title);
       if (!raw) continue;
+      const locK = String(c.titleLocKey || c.titleKey || "").replace(/^@/, "").trim().toLowerCase();
+      if (locK && !locKeys[locK]) locKeys[locK] = raw;
+      const uec = Math.round(Number(c.rewardUEC) || 0);
+      if (uec <= 0) continue;
       const key = raw.toLowerCase();
       const type = String(c.missionType || "");
       const targetMap = /\[[^\]]+\]/.test(raw) ? tplAgg : exactAgg;
@@ -530,8 +534,10 @@ async function buildContractRewards() {
       sourceName: "scmdb.net",
       exactCount: Object.keys(exact).length,
       templateCount: templates.length,
+      locKeyCount: Object.keys(locKeys).length,
       exact,
-      templates
+      templates,
+      locKeys
     };
     fs.writeFileSync(path.join(OUT_DIR, "contracts_rewards_catalog.json"), JSON.stringify(payload), "utf8");
     console.log(`Wrote contracts_rewards_catalog.json: exact=${payload.exactCount}, templates=${payload.templateCount} (${payload.version})`);

@@ -32,11 +32,12 @@ sc-log-dashboard-web/
 ├── styles.css                  # Shared dark minimalist design tokens, fluid responsive layout (up to 1920px)
 ├── loadout.css                 # Loadout Builder layout, Erkul-style vertical power pip columns, modals
 ├── js/
-│   ├── app.js                  # Game Log Dashboard controller, File System Access API 60s watcher, scmdb rewards, backup export/import
+│   ├── app.js                  # Game Log Dashboard controller, File System Access API 5m watcher, scmdb rewards, backup export/import
 │   ├── parser.js               # Game.log / logbackups incremental parser (blueprints, item locations, sessions, contracts)
 │   ├── catalogs.js             # Loads blueprints_catalog.json & items_catalog.json into IndexedDB
 │   ├── db.js                   # IndexedDB wrapper (wolfsctool_db_v1: handles, fileCache, catalogs, meta)
 │   ├── locations.js            # Stanton / Pyro / Nyx location name normalizer & 9 Primary Residences
+│   ├── localization.js         # Local user.cfg + data/Localization/<lang>/global.ini reverse-lookup (any language pack)
 │   ├── version-check.js        # Auto-detects new GitHub Pages deploys via build_info.json & shows top reload button
 │   ├── loadout-rules.js        # Customizable per-build-type Rule Engine, 7-source checklist, 4.x drop pools, localStorage + JSON export/import
 │   ├── loadout-engine.js       # Auto-builder, bidirectional compatibility engine, capacitor efficiency, Power/Cooling/EM simulator, Set-Cover router
@@ -60,8 +61,9 @@ sc-log-dashboard-web/
 
 - **Privacy & Persistence**: All user `Game.log`, `logbackups`, manual blueprint checks, manual items, patch rules, and hidden item states stay strictly in browser **IndexedDB** (`wolfsctool_db_v1`); nothing is uploaded. Supports JSON Export/Import backup of personal overrides.
 - **Parser Schema & Incremental Caching (`js/parser.js`)**:
-  - Current `SCHEMA_VERSION = 4`. Whenever adding new parsed log fields, bump `SCHEMA_VERSION` so IndexedDB automatically re-parses cached `logbackups` once while skipping unchanged backup files on subsequent syncs.
+  - Current `SCHEMA_VERSION = 5` (includes `locSig` language-pack cache invalidation). Whenever adding new parsed log fields, bump `SCHEMA_VERSION` so IndexedDB automatically re-parses cached `logbackups` once while skipping unchanged backup files on subsequent syncs.
   - Always re-parse live `Game.log`; skip `PSOCacheGen*.log`.
+  - **Universal Language Pack Support (`js/localization.js`)**: Automatically reads `LIVE/user.cfg` (`g_language`) and `LIVE/data/Localization/<lang>/global.ini` locally to resolve translated HUD notification prefixes, contract titles (`contracts_rewards_catalog.json` `locKeys` → English SCMDB rewards + bilingual display), and blueprint names in any language.
 - **Features by Tab**:
   - **藍圖總覽**: Tracks unlocked blueprints from `Received Blueprint:` HUD notifications, auto-correlates `droppedByContract` within 60s of `Contract Complete:`, supports manual checkmarks, JSON import fallback, and `finder.cstone.space/Search/<outputUuid>` links.
   - **物品與位置**:
@@ -69,13 +71,13 @@ sc-log-dashboard-web/
     - **Game.log limitation**: Star Citizen does NOT log Freight Elevator items, shop purchase item names, or VMA ship components. Use **`+ 手動新增物品`** to manually track unlogged items.
     - **Tiered Cleanup & Grouping**: Removes confirmed-gone items (`Drop`, `Move`/`Stack` source removal, `EquipItem`, replaced old-session gear); hides likely-gone items (consumables interacted or >24h old, corpse lost, older-version items) behind a toggle. Groups remaining items by `(itemClass + location + status)` with `× N` badges and CStone links.
   - **Patch Transition (LTP Migration / Full Wipe)**:
-    - `extractMainVersion` **only compares semantic main version numbers** (e.g., `4.10.0`, `4.10.1`), ignoring build/Changelist numbers.
+    - `getEffectiveMainVersion` + `compareSemVer(curVer, knownVer) > 0` **only compares semantic main version numbers** (incorporating Changelist-resolved hotfix version & highest seen DB version) and **only triggers when strictly increasing** (never on backwards fallback to `sc-alpha-4.10.0`).
     - Auto-triggers `#modal-patch` on main version change (also manually accessible): **LTP Migration (`migrate`)** moves active non-consumables to the chosen Primary Residence and clears old consumables/corpse-lost; **Full Wipe (`wipe`)** removes pre-wipe items while **keeping all blueprint records intact**.
     - **`PRIMARY_RESIDENCES` (`js/locations.js`)**: Strictly limited to the 9 real selectable Primary Residences (People's Service Station Alpha, Levski, New Babbage, Orison, Area18, Lorville, Checkmate, Orbituary, Ruin Station); do NOT include LEO stations, Grim HEX, or outposts.
   - **任務與合約**: Accepted / Completed / Failed KPIs, completion rate, estimated total aUEC & hourly aUEC/hr via `contracts_rewards_catalog.json` (with per-contract custom aUEC override in IndexedDB), top farmed contracts leaderboard (with blueprint drop counts), and searchable contract history.
   - **Version Display**: Maps `Game.log` `Changelist` against `contracts_rewards_catalog.json` version so hotfix patches display accurately (e.g., `4.10.3-LIVE (13220821)`) while keeping `extractMainVersion` stable for wipe detection.
   - **生涯統計**: Combines **Play Time** (`@session`-deduplicated, **merges consecutive sessions with downtime `< 5 mins`** while summing actual in-game duration only, 7×24 heatmap, weekly chart, session history) + **Ships Flown** + **System Activity** + **Injuries** + **Crimes** (excluding tutorial tips) + **Server Regions & Crash / 30k Stability**.
-- **Auto-Watch & Shared Shell**: Chrome/Edge File System Access API watches `...\StarCitizen\LIVE` every 60s incrementally (with `webkitdirectory` fallback). Both pages share the unified `WolfSCTool` header/nav, `version-check.js` update reload button, and footer with `build_info.json` timestamp and data source credits.
+- **Auto-Watch & Shared Shell**: Chrome/Edge File System Access API watches `...\StarCitizen\LIVE` every 5m incrementally (with `webkitdirectory` fallback). Both pages share the unified `WolfSCTool` header/nav, `version-check.js` update reload button, and footer with `build_info.json` timestamp and data source credits.
 
 ---
 

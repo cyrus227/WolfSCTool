@@ -1,6 +1,6 @@
 import { prettyLocation } from "./locations.js";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 const RX_TS = /^<(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)>/;
 const RX_SESSION = /\[Trace\]\s+@session:\s+'([^']+)'/;
@@ -135,7 +135,7 @@ export function prettyItemName(cls) {
     .join(" ");
 }
 
-export async function parseSingleLogFile(file) {
+export async function parseSingleLogFile(file, locIndex = null) {
   const text = await file.text();
   const lines = text.split(/\r?\n/);
 
@@ -208,46 +208,52 @@ export async function parseSingleLogFile(file) {
       continue;
     }
 
-    if (line.includes("Received Blueprint:")) {
-      const m = RX_BP.exec(line);
-      if (m) {
-        const clean = cleanBlueprintName(m[1]);
-        const norm = normalizeBlueprintName(clean);
+    if (line.includes("<SHUDEvent_OnNotification>") && line.includes('Added notification "')) {
+      const bpRx = locIndex?.blueprintRx || RX_BP;
+      const mBp = bpRx.exec(line);
+      if (mBp) {
+        const rawClean = cleanBlueprintName(mBp[1]);
+        const resolved = locIndex ? locIndex.resolveBlueprintName(rawClean) : rawClean;
+        const norm = normalizeBlueprintName(resolved);
         if (norm && !bpSeen.has(norm)) {
           bpSeen.add(norm);
           const nowTs = ts || lastTs;
           const nowMs = Date.parse(nowTs);
           let droppedByContract = "";
           if (lastCompletedContract && !isNaN(nowMs) && Math.abs(nowMs - lastCompletedContract.tsMs) <= 60000) {
-            droppedByContract = lastCompletedContract.title;
+            droppedByContract = lastCompletedContract.enTitle || lastCompletedContract.title;
           }
           blueprintHits.push({
-            name: clean,
+            name: resolved,
+            rawName: rawClean !== resolved ? rawClean : "",
             normalizedName: norm,
             timestampUtc: nowTs,
             sourceFile: file.name,
             droppedByContract
           });
         }
+        continue;
       }
-      continue;
-    }
 
-    if (line.includes('Added notification "Contract ')) {
-      const m = RX_CONTRACT.exec(line);
-      if (m) {
-        const action = m[1];
-        const title = cleanContractTitle(m[2]);
+      const ctRx = locIndex?.contractRx || RX_CONTRACT;
+      const mCt = ctRx.exec(line);
+      if (mCt) {
+        const rawAction = String(mCt[1] || "").trim();
+        const action = locIndex?.prefixToStatus?.get(rawAction.toLowerCase()) || rawAction;
+        const cleanTitle = cleanContractTitle(mCt[2]);
+        const locRes = locIndex ? locIndex.resolveContractTitle(cleanTitle) : { displayTitle: cleanTitle, enTitle: "" };
+        const title = locRes.displayTitle || cleanTitle;
+        const enTitle = locRes.enTitle || "";
         const nowTs = ts || lastTs;
         if (title) {
-          contracts.push({ action, title, timestampUtc: nowTs, sourceFile: file.name });
+          contracts.push({ action, title, enTitle, timestampUtc: nowTs, sourceFile: file.name });
           if (action === "Complete") {
             const ms = Date.parse(nowTs);
-            if (!isNaN(ms)) lastCompletedContract = { title, tsMs: ms };
+            if (!isNaN(ms)) lastCompletedContract = { title, enTitle, tsMs: ms };
           }
         }
+        continue;
       }
-      continue;
     }
 
     if (line.includes("Injury Detected -")) {
@@ -532,6 +538,7 @@ export async function parseSingleLogFile(file) {
     size: file.size,
     lastModified: file.lastModified,
     schemaVersion: SCHEMA_VERSION,
+    locSig: locIndex ? `${locIndex.lang}_${locIndex.size}_${locIndex.lastModified}` : "",
     session: {
       sessionId: sessionId || `file_${file.name}`,
       fileName: file.name,
@@ -565,7 +572,7 @@ function formatLocalDateTime(dateObj) {
   return `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())} ${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
 }
 
-export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, overrides, syncStats = {}) {
+export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, overrides, syncStats = {}, locIndex = null) {
   const sessionById = new Map();
   const bpByNorm = new Map();
   const itemByEntity = new Map();
@@ -988,11 +995,21 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
   const avgMinutes = validSessions.length > 0 ? Math.round((totalMin / validSessions.length) * 10) / 10 : 0;
   const versionKey = `${latestBranch || "unknown"}-${latestChangelist || "0"}`;
 
-  // Aggregate Contracts & Blueprint drop counts per contract
-  const bpDropsByContract = new Map();
+  // Aggregate Contracts & Blueprint drop counts per contract (merging localized & English variants of same contract)
+  const resolveCtEn = (c) => {
+    if (c.enTitle) return c.enTitle;
+    if (locIndex) {
+      const r = locIndex.resolveContractTitle(c.title);
+      if (r.enTitle) return r.enTitle;
+    }
+    return "";
+  };
+  const bpDropsByKey = new Map();
   for (const bp of bpByNorm.values()) {
     if (bp.droppedByContract) {
-      bpDropsByContract.set(bp.droppedByContract, (bpDropsByContract.get(bp.droppedByContract) || 0) + 1);
+      const en = locIndex ? (locIndex.resolveContractTitle(bp.droppedByContract).enTitle || bp.droppedByContract) : bp.droppedByContract;
+      const k = en.toLowerCase();
+      bpDropsByKey.set(k, (bpDropsByKey.get(k) || 0) + 1);
     }
   }
 
@@ -1005,12 +1022,28 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
     else if (c.action === "Complete") completedCount++;
     else failedCount++;
 
-    const key = c.title;
-    const cur = contractStatsMap.get(key) || { title: key, accepted: 0, completed: 0, failed: 0, bpDrops: bpDropsByContract.get(key) || 0 };
+    const enTitle = resolveCtEn(c);
+    if (enTitle && !c.enTitle) c.enTitle = enTitle;
+    const canonKey = (enTitle || c.title).toLowerCase();
+    const cur = contractStatsMap.get(canonKey) || {
+      title: c.title,
+      enTitle: enTitle || "",
+      accepted: 0,
+      completed: 0,
+      failed: 0,
+      bpDrops: bpDropsByKey.get(canonKey) || 0
+    };
+    // Prefer displaying localized title when both localized & English runs exist
+    if (enTitle && c.title.toLowerCase() !== enTitle.toLowerCase()) {
+      cur.title = c.title;
+      cur.enTitle = enTitle;
+    } else if (enTitle && !cur.enTitle) {
+      cur.enTitle = enTitle;
+    }
     if (c.action === "Accepted") cur.accepted++;
     else if (c.action === "Complete") cur.completed++;
     else cur.failed++;
-    contractStatsMap.set(key, cur);
+    contractStatsMap.set(canonKey, cur);
   }
   const topContracts = Array.from(contractStatsMap.values()).sort((a, b) => (b.completed - a.completed) || (b.accepted - a.accepted));
   allContracts.sort((a, b) => String(b.timestampUtc).localeCompare(String(a.timestampUtc)));

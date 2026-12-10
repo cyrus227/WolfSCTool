@@ -2,6 +2,7 @@ import { db } from "./db.js";
 import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory, extractMainVersion } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
 import { PRIMARY_RESIDENCES, COMMON_STORAGE_LOCATIONS, prettyLocation } from "./locations.js";
+import { readLocalizationFromDirHandle, readLocalizationFromFileList, buildLocalizationIndex } from "./localization.js";
 import { startVersionWatcher } from "./version-check.js";
 
 let DATA = null;
@@ -24,6 +25,8 @@ let cachedFileEntries = [];
 let bpCatalog = null;
 let itemCatalog = null;
 let contractRewardsCatalog = null;
+let locIndex = null;
+let currentLocSig = "";
 
 let activeTab = "blueprints";
 let globalSearch = "";
@@ -73,8 +76,17 @@ async function saveOverrides() {
 }
 
 function rebuildAndRender(syncStats) {
-  DATA = buildDashboardData(cachedFileEntries, bpCatalog, itemCatalog, overrides, syncStats || {});
+  DATA = buildDashboardData(cachedFileEntries, bpCatalog, itemCatalog, overrides, syncStats || {}, locIndex);
   renderAll();
+}
+
+async function applyLocalizationInfo(iniInfo) {
+  if (!iniInfo) return;
+  const sig = `${iniInfo.lang}_${iniInfo.size}_${iniInfo.lastModified}`;
+  if (sig === currentLocSig && locIndex) return;
+  if (!contractRewardsCatalog) await loadContractRewardsCatalog();
+  locIndex = buildLocalizationIndex(iniInfo, contractRewardsCatalog, bpCatalog?.blueprints || []);
+  currentLocSig = locIndex ? sig : "";
 }
 
 function updateConnectionUi(state, folderName = "") {
@@ -100,7 +112,7 @@ function updateConnectionUi(state, folderName = "") {
     badge.className = "pill pill-amber";
     banner.classList.remove("hidden");
     $("connect-banner-title").textContent = `已記住先前的資料夾（${folderName}）`;
-    $("connect-banner-desc").innerHTML = "瀏覽器安全規定每次重新開啟分頁需點擊一次以恢復讀取權限。點擊右側按鈕即可立刻同步最新 <code>Game.log</code> 並啟用 60 秒自動監控。";
+    $("connect-banner-desc").innerHTML = "瀏覽器安全規定每次重新開啟分頁需點擊一次以恢復讀取權限。點擊右側按鈕即可立刻同步最新 <code>Game.log</code> 並啟用 5 分鐘自動監控。";
     $("btn-banner-action").textContent = "恢復資料夾連線並同步";
     btnConn.textContent = "恢復資料夾連線";
     btnConn.className = "btn btn-primary";
@@ -192,6 +204,7 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
         !fullRescan &&
         existing &&
         existing.schemaVersion === SCHEMA_VERSION &&
+        (existing.locSig || "") === currentLocSig &&
         existing.size === file.size &&
         existing.lastModified === file.lastModified
       ) {
@@ -203,7 +216,7 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
         showToast(`正在解析 Log（${i + 1} / ${total}）：${file.name}...`, "warn");
       }
 
-      const parsed = await parseSingleLogFile(file);
+      const parsed = await parseSingleLogFile(file, locIndex);
       await db.putFileCache(parsed);
       cacheMap.set(key, parsed);
       newlyParsed++;
@@ -236,9 +249,12 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
     await checkPatchTransitionPrompt();
 
     const sec = ((performance.now() - t0) / 1000).toFixed(2);
+    const locNote = locIndex && locIndex.mappedContracts > 0
+      ? `｜🌐 語言包 ${locIndex.lang}（對照 ${locIndex.mappedContracts} 任務）`
+      : "";
     if (!silent || newlyParsed > 0) {
       showToast(
-        `同步完成（${sec} 秒）：共 ${total} 份 log（略過 ${skipped} 份舊備份、解析 ${newlyParsed} 份）｜藍圖目錄 ${bpCatalog ? bpCatalog.count : 0} 筆｜物品表 ${itemCatalog ? itemCatalog.count : 0} 筆`,
+        `同步完成（${sec} 秒）：共 ${total} 份 log（略過 ${skipped} 份舊備份、解析 ${newlyParsed} 份）｜藍圖目錄 ${bpCatalog ? bpCatalog.count : 0} 筆｜物品表 ${itemCatalog ? itemCatalog.count : 0} 筆${locNote}`,
         "ok"
       );
     }
@@ -253,6 +269,8 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
 
 async function syncFromConnectedHandle(opts = {}) {
   if (!dirHandle) return;
+  const iniInfo = await readLocalizationFromDirHandle(dirHandle);
+  if (iniInfo) await applyLocalizationInfo(iniInfo);
   const files = await collectFilesFromHandle(dirHandle);
   if (files.length === 0) {
     showToast("在所選資料夾內找不到 Game.log 或 logbackups/*.log，請確認選擇的是 StarCitizen\\LIVE 資料夾。", "warn");
@@ -278,7 +296,7 @@ async function autoWatchTick() {
 function startAutoWatch() {
   stopAutoWatch();
   if ($("toggle-auto-watch").checked && dirHandle) {
-    autoWatchTimer = setInterval(autoWatchTick, 60000);
+    autoWatchTimer = setInterval(autoWatchTick, 300000);
   }
   if (dirHandle) updateConnectionUi("connected", dirHandle.name);
 }
@@ -635,32 +653,36 @@ function renderPlaytime() {
       }).join("");
 }
 
-function lookupContractReward(title) {
-  const key = String(title || "").trim().toLowerCase();
-  const customVal = overrides.contractRewards && overrides.contractRewards[key];
+function lookupContractReward(title, enTitle = "") {
+  const resolvedEn = enTitle || (locIndex ? locIndex.resolveContractTitle(title).enTitle : "");
+  const primaryTitle = resolvedEn || title;
+  const key = String(primaryTitle || "").trim().toLowerCase();
+  const rawKey = String(title || "").trim().toLowerCase();
+  const customVal = (overrides.contractRewards && (overrides.contractRewards[key] ?? overrides.contractRewards[rawKey]));
   let dbMatch = null;
   if (contractRewardsCatalog && key) {
-    dbMatch = contractRewardsCatalog.exact?.[key] || null;
-    if (!dbMatch && Array.isArray(contractRewardsCatalog._compiledTemplates)) {
-      for (const tpl of contractRewardsCatalog._compiledTemplates) {
-        if (tpl.re.test(title)) {
-          dbMatch = tpl;
-          break;
+    const tryLookup = (tStr) => {
+      const k = String(tStr || "").trim().toLowerCase();
+      if (!k) return null;
+      let m = contractRewardsCatalog.exact?.[k] || null;
+      if (!m && Array.isArray(contractRewardsCatalog._compiledTemplates)) {
+        for (const tpl of contractRewardsCatalog._compiledTemplates) {
+          if (tpl.re.test(tStr)) { m = tpl; break; }
         }
       }
-    }
-    // Fallback: strip trailing " - ..." or " (...)" if exact didn't match
-    if (!dbMatch) {
-      const stripped = key.replace(/\s*[-–(].*$/, "").trim();
-      if (stripped && stripped !== key) {
-        dbMatch = contractRewardsCatalog.exact?.[stripped] || null;
+      if (!m) {
+        const stripped = k.replace(/\s*[-–(].*$/, "").trim();
+        if (stripped && stripped !== k) m = contractRewardsCatalog.exact?.[stripped] || null;
       }
-    }
+      return m;
+    };
+    dbMatch = tryLookup(primaryTitle) || (rawKey !== key ? tryLookup(title) : null);
   }
   const hasCustom = typeof customVal === "number" && !Number.isNaN(customVal) && customVal >= 0;
   const unit = hasCustom ? customVal : (dbMatch ? dbMatch.avg : 0);
   return {
     key,
+    enTitle: resolvedEn,
     unit,
     min: dbMatch ? dbMatch.min : 0,
     max: dbMatch ? dbMatch.max : 0,
@@ -681,7 +703,7 @@ function renderContracts() {
   let totalEstAuec = 0;
   let matchedCompleted = 0;
   for (const c of ct.topContracts || []) {
-    const rw = lookupContractReward(c.title);
+    const rw = lookupContractReward(c.title, c.enTitle);
     if (rw.matched && c.completed > 0) {
       totalEstAuec += rw.unit * c.completed;
       matchedCompleted += c.completed;
@@ -691,18 +713,23 @@ function renderContracts() {
   const hourly = totalHours > 0 ? Math.round(totalEstAuec / totalHours) : 0;
   $("kpi-ct-auec").textContent = totalEstAuec.toLocaleString("en-US");
   $("kpi-ct-hourly").textContent = hourly.toLocaleString("en-US");
+  const locTag = locIndex && locIndex.mappedContracts > 0 ? ` · 🌐 ${locIndex.lang}` : "";
   $("kpi-ct-matched").textContent = ct.completedCount > 0
-    ? `已比對 ${matchedCompleted} / ${ct.completedCount} 筆完成合約 · scmdb.net`
-    : "來源 scmdb.net";
+    ? `已比對 ${matchedCompleted} / ${ct.completedCount} 筆完成合約 · scmdb.net${locTag}`
+    : `來源 scmdb.net${locTag}`;
 
   const q = globalSearch.trim().toLowerCase();
-  const topList = (ct.topContracts || []).filter((c) => !q || c.title.toLowerCase().includes(q)).slice(0, 40);
+  const topList = (ct.topContracts || []).filter((c) => {
+    if (!q) return true;
+    const en = c.enTitle || (locIndex ? locIndex.resolveContractTitle(c.title).enTitle : "");
+    return c.title.toLowerCase().includes(q) || en.toLowerCase().includes(q);
+  }).slice(0, 40);
   const tbody = $("contracts-top-tbody");
   tbody.innerHTML = topList.length === 0
     ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px;">尚無合約統計紀錄</td></tr>`
     : topList.map((c) => {
         const bpBadge = c.bpDrops > 0 ? `<span class="pill pill-green">★ ${c.bpDrops} 張</span>` : `<span class="meta-sub" style="margin:0;">--</span>`;
-        const rw = lookupContractReward(c.title);
+        const rw = lookupContractReward(c.title, c.enTitle);
         const subtotal = rw.matched && c.completed > 0 ? rw.unit * c.completed : 0;
         const hint = rw.isCustom
           ? `<span class="meta-sub" style="margin:0;color:#fde68a;">自訂（清除還原）</span>`
@@ -711,8 +738,11 @@ function renderContracts() {
               : (rw.matched ? `<span class="meta-sub" style="margin:0;">scmdb 精準值</span>` : `<span class="meta-sub" style="margin:0;">未匹配（可自訂）</span>`));
         const valAttr = rw.isCustom ? String(rw.unit) : "";
         const phAttr = rw.avg > 0 ? String(rw.avg) : "輸入 aUEC";
+        const enSub = rw.enTitle && rw.enTitle.toLowerCase() !== c.title.toLowerCase()
+          ? `<div class="meta-sub" style="margin:2px 0 0;">${escapeHtml(rw.enTitle)}</div>`
+          : "";
         return `<tr>
-          <td><strong>${escapeHtml(c.title)}</strong></td>
+          <td><strong>${escapeHtml(c.title)}</strong>${enSub}</td>
           <td class="mono">${c.accepted}</td>
           <td class="mono" style="color:#86efac;">${c.completed}</td>
           <td class="mono" style="color:var(--text-muted);">${c.failed}</td>
@@ -743,7 +773,11 @@ function renderContracts() {
     };
   });
 
-  const hist = (ct.history || []).filter((c) => !q || c.title.toLowerCase().includes(q));
+  const hist = (ct.history || []).filter((c) => {
+    if (!q) return true;
+    const en = c.enTitle || (locIndex ? locIndex.resolveContractTitle(c.title).enTitle : "");
+    return c.title.toLowerCase().includes(q) || en.toLowerCase().includes(q);
+  });
   const slice = hist.slice(0, contractsVisibleLimit);
   $("contracts-hist-tbody").innerHTML = slice.length === 0
     ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">沒有符合條件的合約紀錄</td></tr>`
@@ -752,10 +786,14 @@ function renderContracts() {
         if (c.action === "Complete") badge = `<span class="pill pill-green">✓ 完成</span>`;
         else if (c.action === "Accepted") badge = `<span class="pill pill-indigo">接取</span>`;
         else badge = `<span class="pill pill-amber">${escapeHtml(c.action)}</span>`;
+        const en = c.enTitle || (locIndex ? locIndex.resolveContractTitle(c.title).enTitle : "");
+        const enSub = en && en.toLowerCase() !== c.title.toLowerCase()
+          ? ` <span class="meta-sub">(${escapeHtml(en)})</span>`
+          : "";
         return `<tr>
           <td class="mono">${formatIsoToLocal(c.timestampUtc)}</td>
           <td>${badge}</td>
-          <td>${escapeHtml(c.title)}</td>
+          <td>${escapeHtml(c.title)}${enSub}</td>
           <td class="mono" style="color:var(--text-muted);">${escapeHtml(c.sourceFile)}</td>
         </tr>`;
       }).join("");
@@ -899,7 +937,10 @@ $("toggle-auto-watch").addEventListener("change", async (e) => {
 });
 
 $("dir-fallback-input").addEventListener("change", async (e) => {
-  const files = Array.from(e.target.files || [])
+  const allFiles = Array.from(e.target.files || []);
+  const iniInfo = await readLocalizationFromFileList(allFiles);
+  if (iniInfo) await applyLocalizationInfo(iniInfo);
+  const files = allFiles
     .filter((f) => f.name.toLowerCase().endsWith(".log") && !f.name.toLowerCase().startsWith("psocachegen"))
     .map((f) => ({ file: f, isLive: f.name.toLowerCase() === "game.log" }));
   if (files.length > 0) await syncFileList(files);
@@ -963,9 +1004,44 @@ function populateLocationDropdown(selectEl) {
   selectEl.innerHTML = opts.map((o) => `<option value="${escapeHtml(o.code)}">${escapeHtml(o.label)}</option>`).join("");
 }
 
+function compareSemVer(a, b) {
+  const pa = String(a || "").split(".").map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || "").split(".").map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da !== db) return da - db;
+  }
+  return 0;
+}
+
+function getEffectiveMainVersion() {
+  const m = DATA?.meta;
+  if (!m) return "";
+  const cl = String(m.changelist || "").trim();
+  const catVer = String(contractRewardsCatalog?.version || "");
+  const cands = [];
+  if (cl && catVer && catVer.includes(cl)) {
+    const v = extractMainVersion(catVer);
+    if (v) cands.push(v);
+  }
+  const curDb = extractMainVersion(m.dbVersion || "");
+  if (curDb) cands.push(curDb);
+  for (const v of (m.distinctDbVersions || [])) {
+    const mv = extractMainVersion(v);
+    if (mv) cands.push(mv);
+  }
+  const br = extractMainVersion(m.branch || "");
+  if (br) cands.push(br);
+  if (!cands.length) return "";
+  cands.sort((a, b) => compareSemVer(b, a));
+  return cands[0];
+}
+
 function openPatchModal(isAuto = false) {
-  const newVer = extractMainVersion(DATA?.meta?.dbVersion || DATA?.meta?.branch) || "最新版本";
-  const vers = DATA?.meta?.distinctDbVersions || [];
+  const newVer = getEffectiveMainVersion() || "最新版本";
+  const vers = (DATA?.meta?.distinctDbVersions || []).map(extractMainVersion).filter(Boolean).sort(compareSemVer);
   const prevVer = extractMainVersion(overrides.lastKnownBranch) || (vers.length >= 2 ? vers[vers.length - 2] : "舊版本");
   $("patch-modal-title").textContent = isAuto
     ? `偵測到新遊戲版本：${newVer}`
@@ -992,17 +1068,17 @@ function closePatchModal() {
 }
 
 async function checkPatchTransitionPrompt() {
-  const curVer = extractMainVersion(DATA?.meta?.dbVersion || DATA?.meta?.branch || "");
+  const curVer = getEffectiveMainVersion();
   if (!curVer) return;
 
   const knownVer = extractMainVersion(overrides.lastKnownBranch || "");
-  const vers = DATA?.meta?.distinctDbVersions || [];
+  const vers = (DATA?.meta?.distinctDbVersions || []).map(extractMainVersion).filter(Boolean);
   const hasRuleForCur = (overrides.patchRules || []).some(
     (r) => extractMainVersion(r.toBranch || "").toLowerCase() === curVer.toLowerCase()
   );
 
-  // Trigger automatically ONLY when main version number (e.g. 4.10.0 -> 4.10.1) changes
-  if (knownVer && knownVer.toLowerCase() !== curVer.toLowerCase()) {
+  // Trigger automatically ONLY when main version strictly INCREASES (never on backwards fallback to sc-alpha-4.10.0)
+  if (knownVer && compareSemVer(curVer, knownVer) > 0) {
     openPatchModal(true);
     return;
   }
@@ -1013,8 +1089,7 @@ async function checkPatchTransitionPrompt() {
       overrides.lastKnownBranch = curVer;
       await saveOverrides();
     }
-  } else if (overrides.lastKnownBranch !== curVer) {
-    // Silently normalize old format (e.g. sc-alpha-4.10.0-13165946 -> 4.10.0)
+  } else if (compareSemVer(curVer, knownVer) === 0 && overrides.lastKnownBranch !== curVer) {
     overrides.lastKnownBranch = curVer;
     await saveOverrides();
   }
@@ -1033,7 +1108,7 @@ $("btn-patch-cancel").addEventListener("click", closePatchModal);
 $("btn-patch-apply").addEventListener("click", async () => {
   const action = document.querySelector('input[name="patch-action"]:checked')?.value || "ignore";
   const residenceCode = $("patch-residence-select").value;
-  const curVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || "latest";
+  const curVer = getEffectiveMainVersion() || DATA?.meta?.dbVersion || DATA?.meta?.branch || "latest";
   const prevVer = overrides.lastKnownBranch || "";
 
   overrides.patchRules = overrides.patchRules || [];
