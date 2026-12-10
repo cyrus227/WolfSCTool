@@ -949,24 +949,23 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     ? shdSlots.reduce((a, s) => a + calcItemEm(s.item, (pips.shields / Math.max(1, shdScale)) / shdSlots.length, Number(s.item.pwrMax) || 1), 0) * shdScale
     : 0;
   const qtEm = pips.quantum > 0 ? qdSlots.reduce((a, s) => a + (Number(s.item.emMax) || 0), 0) : 0;
-  const wpnEm = pips.weapons > 0 ? wpnSlots.reduce((a, s) => a + (Number(s.item.emMin) || 0), 0) : 0;
+  const wpnEfficiency = wpnRaw > 0 ? Math.min(1, pips.weapons / wpnRaw) : 1;
+  const wpnEm = pips.weapons > 0 ? wpnSlots.reduce((a, s) => a + (Number(s.item.emMax) || Number(s.item.emMin) || 0), 0) * wpnEfficiency : 0;
   const lifeEm = pips.life > 0 ? (Number(ship.lifeEm) || 0) : 0;
   const emMult = Number(ship.emMult) || 1;
   const estEm = Math.round((ppEm + coolEm + radarEm + shdEm + qtEm + wpnEm + lifeEm) * emMult);
 
-  // Exact Star Citizen 4.x / Erkul idle IR formula (Coolers radiate heat proportional to cooling load * Armor.Infrared)
+  // Exact Star Citizen 4.x / Erkul idle IR formula (Coolers radiate heat proportional to actual active cooling load * Armor.Infrared)
   const irMult = Number(ship.irMult) || 1;
   const activeCoolers = coolerCols.filter((cc) => cc.pips > 0 && cc.coolGen > 0);
+  const irCoolLoad = Math.max(1, used + pips.shields + pips.radar + pips.life + pips.quantum);
   let estIr = 0;
   if (activeCoolers.length) {
     const sumMaxCool = activeCoolers.reduce((a, cc) => a + cc.coolGen, 0);
     const sumIrMax = activeCoolers.reduce((a, cc) => a + (Number(cc.slot?.item?.irMax) || 0), 0);
-    const loadRatio = sumMaxCool > 0 ? Math.min(1, coolDemand / sumMaxCool) : 0;
+    const loadRatio = sumMaxCool > 0 ? Math.min(1, irCoolLoad / sumMaxCool) : 0;
     estIr = Math.round(sumIrMax * loadRatio * irMult);
   }
-
-  // Energy weapon capacitor efficiency (matches Erkul: pips.weapons / sum(weapon.pwrMax))
-  const wpnEfficiency = wpnRaw > 0 ? Math.min(1, pips.weapons / wpnRaw) : 1;
 
   return { mode, totalGen, used, spare, coreDeficit, pips, max, pipBlocks, coolerCols, minRadar, coolingPct, coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, estIr, wpnEfficiency };
 }
@@ -991,7 +990,7 @@ export function computeWeaponCapStats(item, wpnEfficiency = 1) {
     return { isEnergyCap: true, efficiency: 0, effPct: 0, ammo: 0, fireSec: 0, rechargeSec: 0, sustainedDps: 0 };
   }
   const ammo = Math.max(1, Math.round(w.capAmmo * eff));
-  const fireSec = w.rpm > 0 ? ammo / (w.rpm / 60) : 0;
+  const fireSec = w.rpm > 0 ? Math.max(0, ammo - 1) / (w.rpm / 60) : 0;
   const rechargeSec = (w.capCooldown || 0) + ammo / (w.capRegen * eff);
   const cycle = fireSec + rechargeSec;
   const sustainedDps = cycle > 0 ? (ammo * (w.alpha || 0)) / cycle : (w.sustainedDps || 0);
@@ -1006,32 +1005,37 @@ export function computeWeaponCapStats(item, wpnEfficiency = 1) {
   };
 }
 
-// Compute headline combat/ship stats
-export function computeHeadlineStats(ship, slots, wpnEfficiency = 1) {
+// Compute headline combat/ship stats (respects live power state when simPips is provided)
+export function computeHeadlineStats(ship, slots, wpnEfficiency = 1, simPips = null) {
   const active = slots.filter((s) => !s.removed);
+  const wpnOnline = !simPips || (Number(simPips.weapons) || 0) > 0;
+  const shdOnline = !simPips || (Number(simPips.shields) || 0) > 0;
+
   const wpns = active.filter((s) => s.category === "WeaponGun" && s.item?.weapon);
-  const burstDps = Math.round(wpns.reduce((a, s) => a + (s.item.weapon.burstDps || 0), 0));
-  const sustainedDps = Math.round(wpns.reduce((a, s) => {
-    const cs = computeWeaponCapStats(s.item, wpnEfficiency);
-    return a + (cs ? cs.sustainedDps : (s.item.weapon.sustainedDps || 0));
-  }, 0));
+  const burstDps = wpnOnline ? Math.round(wpns.reduce((a, s) => a + (s.item.weapon.burstDps || 0), 0)) : 0;
+  const sustainedDps = wpnOnline
+    ? Math.round(wpns.reduce((a, s) => {
+        const cs = computeWeaponCapStats(s.item, wpnEfficiency);
+        return a + (cs ? cs.sustainedDps : (s.item.weapon.sustainedDps || 0));
+      }, 0))
+    : 0;
   const hasEnergyCap = wpns.some((s) => computeWeaponCapStats(s.item, wpnEfficiency)?.isEnergyCap);
-  const alpha = Math.round(wpns.reduce((a, s) => a + (s.item.weapon.alpha || 0), 0));
+  const alpha = wpnOnline ? Math.round(wpns.reduce((a, s) => a + (s.item.weapon.alpha || 0), 0)) : 0;
   const vels = [...new Set(wpns.map((s) => Math.round(s.item.weapon.speed || 0)).filter((v) => v > 0))];
 
   const racks = active.filter((s) => s.category === "MissileLauncher");
-  const missileDmg = Math.round(racks.reduce((a, s) => a + (s.missileItem?.missile?.damage || 0) * (s.missileCount || 0), 0));
+  const missileDmg = wpnOnline ? Math.round(racks.reduce((a, s) => a + (s.missileItem?.missile?.damage || 0) * (s.missileCount || 0), 0)) : 0;
   const missileTotalCount = racks.reduce((a, s) => a + (s.missileCount || 0), 0);
 
   const shds = active.filter((s) => s.category === "Shield" && s.item?.shield);
-  const shieldHp = Math.round(shds.reduce((a, s) => a + (s.item.shield.hp || 0), 0));
-  const shieldRegen = Math.round(shds.reduce((a, s) => a + (s.item.shield.regen || 0), 0));
+  const shieldHp = shdOnline ? Math.round(shds.reduce((a, s) => a + (s.item.shield.hp || 0), 0)) : 0;
+  const shieldRegen = shdOnline ? Math.round(shds.reduce((a, s) => a + (s.item.shield.regen || 0), 0)) : 0;
 
   const qd = active.find((s) => s.category === "QuantumDrive" && s.item)?.item || null;
   const qtSpool = qd?.quantum?.spool || 0;
   const qtSpeedKm = qd?.quantum?.speed ? Math.round(qd.quantum.speed / 1000) : 0;
 
-  return { burstDps, sustainedDps, alpha, vels, hasEnergyCap, wpnEffPct: Math.round(Math.max(0, Math.min(1, wpnEfficiency)) * 100), missileDmg, missileTotalCount, shieldHp, shieldRegen, qtName: qd?.name || "--", qtSpool, qtSpeedKm };
+  return { burstDps, sustainedDps, alpha, vels, hasEnergyCap, wpnOnline, shdOnline, wpnEffPct: Math.round(Math.max(0, Math.min(1, wpnEfficiency)) * 100), missileDmg, missileTotalCount, shieldHp, shieldRegen, qtName: qd?.name || "--", qtSpool, qtSpeedKm };
 }
 
 // Exact Minimum-Stop Shopping Route Set-Cover Optimizer (or Cheapest)

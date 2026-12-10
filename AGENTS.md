@@ -81,7 +81,7 @@ sc-log-dashboard-web/
 
 ## Part 2: Ship Loadout Builder & Rule Engine (`loadout.html`)
 
-- **Zero-Login Standalone**: Works without connecting a `LIVE` folder; starts with **no default ship selected** (empty state until user picks a ship or loads a saved loadout/hash).
+- **Zero-Login Standalone**: Works without connecting a `LIVE` folder; starts with **no default ship selected** on a fresh visit, and automatically remembers the user's last edited ship & build in `localStorage` (`wolfsctool_last_loadout_v1`) when returning without a share `#hash`.
 - **Customizable Build Rules (`js/loadout-rules.js`)**:
   - Built-in presets (`PvE 賞金`, `PvP 纏鬥`, `隱匿 Stealth`, `貨運跑商`) + user-creatable custom types saved in `localStorage` (`wolfsctool_loadout_rules_v1`) with JSON export/import & reset.
   - **7-Source Allowed Component Checklist (`allowedSources`)**: `shop`, `craftable`, `qv_logistics`, `cz`, `exec_hangar`, `hathor`, `other_loot` (defaults to `["shop"]` only).
@@ -93,9 +93,9 @@ sc-log-dashboard-web/
   - **Ship Filtering & Deduplication (`scripts/build-catalogs.mjs`)**: Exclude `Wikelo` (`_Collector_`), `PYAM Exec` (`_Exec_Military`/`_Exec_Stealth`), event/cosmetic editions (`BIS`, `Best In Show`, `CitizenCon`, `Showdown`), and internal suffixes (`_TEMP`, `_Display`, `_Boarded`, `_FW_*`, `_TSG`, `_Plat`, `_Tier_*`, `_BALLISTIC`). Strictly deduplicate remaining ships by normalized name, preferring `_GS` (Gold Standard) over legacy non-`_GS` variants.
   - **Component Compatibility & Deduplication**: Enforce `Editable` / `EditableChildren`, bidirectional `PortTags` ↔ `RequiredTags`, `CompatibleTypes` (with `UNDEFINED` subType fallback for QD/Shield/Cooler), and global canonical deduplication across all types/sizes. Locked slots show `🔒`.
   - **Capacitor Efficiency, Weapon Power Cap, Cooling & Signatures**:
-    - Exact Erkul-matching capacitor efficiency (`pips.weapons / sum(weapon.pwrMax)` → ammo, fire/recharge sec, live sustained DPS + efficiency bar) and weapon max pips from `PowerPools.WeaponGun.Size` (`wpnPoolMax` — NOT floored stock draw).
+    - Exact Erkul-matching capacitor efficiency (`pips.weapons / sum(weapon.pwrMax)` → ammo, `(ammo - 1) / (rpm/60)` fire sec, recharge sec, live sustained DPS + efficiency bar) and weapon max pips from `PowerPools.WeaponGun.Size` (`wpnPoolMax` — NOT floored stock draw). Headline KPIs reflect live power state (`WPN = 0` → DPS/Missile `0`; `SHD = 0` → Shield HP/Regen `0`).
     - Exact Star Citizen 4.x coolant demand: `sum(pp.pwrGen) + shields + radar + life + quantum`; Power Management allocates only the minimum cooling pips needed for `>= 100%` across individual coolers (leaving spare coolers OFF).
-    - Signatures: `截面積 CS (X/Y/Z)` (`CrossSection * Armor.CrossSection`), idle `EM` (`Armor.Electromagnetic` + `lifeEm`), and exact 4.x `IR` (`sum(cooler.irMax) * coolingLoad * Armor.Infrared`).
+    - Signatures: `截面積 CS (X/Y/Z)` (`CrossSection * Armor.CrossSection`), idle `EM` (`Armor.Electromagnetic` + `lifeEm` + `emMax * wpnEfficiency` for powered weapons), and exact 4.x `IR` (`sum(cooler.irMax) * activeCoolLoadRatio * Armor.Infrared`).
   - **Weapon & Slot Table Conventions**:
     - Weapon damage icons: Energy = red, Ballistic = amber, Distortion = blue; craftable 🔧 links to `https://fleetyards.net/catalogue/blueprints/<slug>/` + `CStone ↗`.
     - Swap Modal: weapons grouped by `Cannon`, `Repeater / Gatling`, `Charged`, `Scattergun / Other` with damage-type filters and sortable split stat columns (including `單發 Alpha`); Shield/Cooler/QD/Radar list both `最低電 (p)` and `最大電 (p)`; allows manually stripping (`卸除此武器（留空）` / `移除此冷卻器（留空）`).
@@ -106,7 +106,7 @@ sc-log-dashboard-web/
     - **Radar**: `< S5` prefers lowest-power-pip radar with highest Aim-Assist; `>= S5` (and Radar `⚡` button `findBestRadarForSlot`) simulates all allowed candidates under real remaining pips to pick the highest **actual** `Aim-Assist`.
     - **Dual-Profile Stealth (`隱匿 Stealth`)**: Not limited to Stealth-class shields/weapons (offline components emit `0` EM in Sneak Mode). **Sneak `SCM`** (`Weapons/Shields/Life = 0`, `Engine = 1`, `Radar = minRadar`, `Cooling = min sufficient >= 100%`) & **Sneak `NAV`** (`Engine = 1`, `Radar = minRadar`, `Life = 0`, `QT = full`, `Cooling = min sufficient >= 100%`). **Combat `SCM`**: Turning everything back ON must still satisfy normal power/cooling.
     - **Power Management UI**: Erkul-style vertical bottom-to-top pip columns with fixed `11px` pip height (container grows dynamically, never overflows), per-component merged `pwrMin` blocks (exact height `span*11 + (span-1)*3`), separate `COL 1` / `COL 2` columns when multiple coolers are installed, `SHD` shown only in SCM modes and `QT` shown only in NAV modes, remaining-pip clamp + red flash on zero spare, header `x / x` total power pill, and 3-column summary (`預估散熱容量` | `截面積 CS (X/Y/Z)` | `預估 EM / IR`) aligned above `能量武器電容效率` + `預估 Aim-Assist`.
-    - **Shopping Route & Tools**: Default to **fewest travel hubs/stops** (exact set-cover optimizer in `computeShoppingRoute`). Persistent cross-ship **Shopping Cart** (`wolfsctool_loadout_cart_v1`), independent **My Loadouts** (`wolfsctool_saved_loadouts_v1`), pure-static **Erkul Auto-Click Bookmarklet** (with live DOM stat comparison against WolfSCTool `expected` metrics, `🔄 重新比對`, and `📋 複製報告`), and URL hash sharing (`#ship=...&rule=...&c=<base64>`).
+    - **Shopping Route & Tools**: Default to **fewest travel hubs/stops** (exact set-cover optimizer in `computeShoppingRoute`). Persistent cross-ship **Shopping Cart** (`wolfsctool_loadout_cart_v1`), independent **My Loadouts** (`wolfsctool_saved_loadouts_v1`), pure-static **Erkul Auto-Click Bookmarklet** (`v2`, auto 2-click Reset, `Expand weapons`, stale-dialog wait, SCM/NAV & power pip sync, live DOM stat comparison against `expected` metrics, `🔄 重新比對`, `📋 複製報告`, `🐛 Debug`, and dual-side version update notice), and URL hash sharing (`#ship=...&rule=...&c=<base64>`).
 - **Implementation Guardrails (Known Gotchas)**:
   - **Single-Child Array Normalization**: Always normalize `children` via `Array.isArray(n.children) ? n.children : (n.children ? [n.children] : [])` (PowerShell `ConvertTo-Json` unwraps 1-element arrays, which would drop single-weapon gimbal mounts).
   - **Missile & Rack Filtering**: Exclude `-G` special missile variants (e.g., `TaskForce I-G`), and strictly match `MSD-<rackSize>` prefix against hardpoint size so an S4 hardpoint never equips an S6 rack.
@@ -119,8 +119,8 @@ sc-log-dashboard-web/
 
 > [!IMPORTANT]
 > **Mandatory Deployment Guardrails (NEVER violate these):**
-> 1. **Do NOT upload or push to GitHub unless the user explicitly says so.** Always make edits and preview locally on `http://localhost:8765/` first.
-> 2. **Mandatory Pre-Push Verification (ONLY before upload)**: Do **NOT** run browser verification/testing during normal local edits (unless the user explicitly asks to test); just keep the local preview server on `http://localhost:8765/` ready for the user. Only run full browser verification right **before** uploading/pushing to GitHub (verifying all modified pages/features with zero console/page/network errors and confirming every changed behavior works as intended).
+> 1. **Do NOT upload or push to GitHub unless the user explicitly says so.** Always make edits and preview locally on `http://localhost:5173/` first.
+> 2. **Mandatory Pre-Push Verification (ONLY before upload)**: Do **NOT** run browser verification/testing during normal local edits (unless the user explicitly asks to test); just keep the local preview server on `http://localhost:5173/` ready for the user. Only run full browser verification right **before** uploading/pushing to GitHub (verifying all modified pages/features with zero console/page/network errors and confirming every changed behavior works as intended).
 > 3. **Mandatory `AGENTS.md` Sync Check**: Before uploading/pushing to GitHub, **review `AGENTS.md` to check if it needs updating** for the changes made, and **remove any rules/notes that are truly outdated** (always verify against the codebase before removing a rule).
 > 4. **Subagent Testing Model Cost Cap**: The user explicitly authorizes choosing the appropriate subagent `Model` tier for verification/testing, with a **strict cost cap — never exceed the parent model**:
 >    - Trivial / quick checks → `flash_lite`
@@ -128,4 +128,4 @@ sc-log-dashboard-web/
 >    - Core logic / complex interaction / deep regression testing → `inherit` (stays at or below the user's selected main model)
 
 - **GitHub Pages**: Only when explicitly requested by the user, push to `main` (or trigger `workflow_dispatch` on `.github/workflows/deploy.yml`). GitHub Actions runs `node scripts/build-catalogs.mjs` and deploys the site automatically.
-- **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:8765/`.
+- **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:5173/`.

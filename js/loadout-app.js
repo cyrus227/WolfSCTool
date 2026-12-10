@@ -594,17 +594,21 @@ function renderPowerAndKpis() {
   const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
   const effChanged = Math.abs((state.lastWpnEfficiency ?? 1) - sim.wpnEfficiency) > 0.001;
   state.lastWpnEfficiency = sim.wpnEfficiency;
-  const stats = computeHeadlineStats(state.ship, state.slots, sim.wpnEfficiency);
+  const stats = computeHeadlineStats(state.ship, state.slots, sim.wpnEfficiency, sim.pips);
   const route = computeShoppingRoute(state.slots, rule.routeStrategy);
 
   $("kpi-dps-burst").textContent = fmtNum(stats.burstDps);
   $("kpi-dps-sust").textContent = fmtNum(stats.sustainedDps);
   const effTag = stats.hasEnergyCap ? ` · 效率 ${stats.wpnEffPct}%` : "";
-  $("kpi-dps-vel").textContent = stats.vels.length
-    ? `Σ Alpha ${fmtNum(stats.alpha)}${effTag} · 彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（一致）" : ""}`
-    : "無主武器";
+  $("kpi-dps-vel").textContent = !stats.wpnOnline
+    ? "武器電源關閉（WPN 0 格）"
+    : stats.vels.length
+      ? `Σ Alpha ${fmtNum(stats.alpha)}${effTag} · 彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（一致）" : ""}`
+      : "無主武器";
   $("kpi-shd-hp").textContent = fmtNum(stats.shieldHp);
-  $("kpi-shd-regen").textContent = `${fmtNum(stats.shieldRegen)} hp/s 回充`;
+  $("kpi-shd-regen").textContent = !stats.shdOnline
+    ? "護盾電源關閉（SHD 0 格）"
+    : `${fmtNum(stats.shieldRegen)} hp/s 回充`;
   $("kpi-msl-dmg").textContent = fmtNum(stats.missileDmg);
   $("kpi-qt-info").textContent = `QT: ${stats.qtName}${stats.qtSpool ? ` (Spool ${stats.qtSpool}s)` : ""} · ${stats.missileTotalCount} 枚飛彈`;
   $("kpi-shop-cost").textContent = fmtNum(route.totalCost);
@@ -867,6 +871,10 @@ function renderAll() {
 }
 
 // Erkul Bookmarklet Export (100% pure static)
+const ERKUL_BM_VERSION = 2;
+const ERKUL_BM_VER_KEY = "wolfsctool_erkul_bm_ver";
+const LAST_LOADOUT_KEY = "wolfsctool_last_loadout_v1";
+
 function buildErkulExportPayload() {
   if (!state.ship) return null;
   const changes = [];
@@ -880,6 +888,8 @@ function buildErkulExportPayload() {
       changes.push({
         cat: s.category,
         idx: catIdx,
+        size: s.size,
+        control: s.control || "",
         label: s.label,
         stock: s.stockItem?.name || "",
         target: s.removed ? "" : (s.item?.name || ""),
@@ -890,6 +900,8 @@ function buildErkulExportPayload() {
       changes.push({
         cat: "Missile",
         idx: catIdx,
+        size: s.missileSize || 1,
+        control: "",
         label: `${s.label} 飛彈`,
         stock: s.stockMissile?.name || "",
         target: s.missileItem.name,
@@ -899,9 +911,16 @@ function buildErkulExportPayload() {
   }
   const rule = getActiveRule();
   const sim = simulatePower(state.ship, state.slots, state.itemMaps, rule, state.powerMode, state.manualPips);
-  const stats = computeHeadlineStats(state.ship, state.slots, sim.wpnEfficiency);
+  const stats = computeHeadlineStats(state.ship, state.slots, sim.wpnEfficiency, sim.pips);
+  const loadoutSummary = state.slots.map((s) => {
+    const ctrl = s.control ? `[${s.control}]` : "";
+    const cur = s.removed ? "REMOVED" : (s.item?.name || "--");
+    const m = s.category === "MissileLauncher" ? ` (${s.missileCount || 0}x ${s.missileItem?.name || "--"})` : "";
+    return `S${s.size}${ctrl} ${s.label}: ${cur}${m}`;
+  });
   return {
     v: 2,
+    bmVersion: ERKUL_BM_VERSION,
     ship: state.ship.name,
     mode: state.powerMode,
     changes,
@@ -916,6 +935,16 @@ function buildErkulExportPayload() {
       cs: Array.isArray(state.ship.cs) ? state.ship.cs : [0, 0, 0],
       totalGen: sim.totalGen,
       wpnEffPct: stats.hasEnergyCap ? stats.wpnEffPct : null
+    },
+    debug: {
+      rule: rule.name,
+      pips: sim.pips,
+      max: sim.max,
+      used: sim.used,
+      totalGen: sim.totalGen,
+      coolingPct: sim.coolingPct,
+      coolGenTotal: sim.coolGenTotal,
+      loadout: loadoutSummary
     }
   };
 }
@@ -923,6 +952,7 @@ function buildErkulExportPayload() {
 function buildErkulBookmarkletHref() {
   const fn = async () => {
     const PFX = "WOLFSCTOOL_ERKUL:";
+    const BM_VER = 2;
     if (!location.hostname.includes("erkul.games")) {
       alert("請先前往 https://erkul.games/calculator 再點擊此書籤小工具！");
       return;
@@ -944,11 +974,13 @@ function buildErkulBookmarkletHref() {
     const hud = document.createElement("div");
     hud.id = "wolf-erkul-hud";
     hud.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:999999;width:390px;max-height:78vh;overflow:auto;background:#181b22;color:#f1f5f9;border:1px solid #6366f1;border-radius:10px;padding:12px;font:12px/1.45 -apple-system,Segoe UI,sans-serif;box-shadow:0 12px 32px rgba(0,0,0,.6);";
-    hud.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>⚡ WolfSCTool → Erkul</strong><button id="wolf-hud-x" style="background:#282c37;color:#fff;border:0;border-radius:5px;padding:2px 8px;cursor:pointer;">✕</button></div><div id="wolf-hud-log" style="display:flex;flex-direction:column;gap:4px;"></div><div id="wolf-hud-verify" style="margin-top:8px;"></div>`;
+    hud.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong>⚡ WolfSCTool → Erkul <span style="font-size:10px;opacity:.7;">v${BM_VER}</span></strong><button id="wolf-hud-x" style="background:#282c37;color:#fff;border:0;border-radius:5px;padding:2px 8px;cursor:pointer;">✕</button></div><div id="wolf-hud-log" style="display:flex;flex-direction:column;gap:4px;"></div><div id="wolf-hud-verify" style="margin-top:8px;"></div>`;
     document.body.appendChild(hud);
     hud.querySelector("#wolf-hud-x").onclick = () => hud.remove();
     const logBox = hud.querySelector("#wolf-hud-log");
+    const logLines = [];
     const addLog = (msg, copyTxt = "") => {
+      logLines.push(msg);
       const d = document.createElement("div");
       d.style.cssText = "padding:4px 6px;border-radius:5px;background:#1f232d;";
       d.textContent = msg;
@@ -961,6 +993,13 @@ function buildErkulBookmarkletHref() {
       hud.scrollTop = hud.scrollHeight;
       return d;
     };
+    if (Number(data.bmVersion || 1) > BM_VER) {
+      const warn = document.createElement("div");
+      warn.style.cssText = "padding:6px 8px;border-radius:6px;background:rgba(245,158,11,0.18);border:1px solid #f59e0b;color:#fde68a;font-weight:600;margin-bottom:4px;";
+      warn.textContent = `🔔 書籤小工具已更新（目前 v${BM_VER} → 最新 v${data.bmVersion}）！請回 WolfSCTool「匯出到 Erkul ↗」重新拖曳安裝新版書籤。`;
+      logBox.appendChild(warn);
+      logLines.push(warn.textContent);
+    }
 
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const setVal = (inp, val) => {
@@ -975,6 +1014,21 @@ function buildErkulBookmarkletHref() {
       if (cancel) cancel.click();
       else document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       await wait(250);
+    };
+    const waitDialogClosed = async () => {
+      for (let i = 0; i < 20; i++) {
+        if (!document.querySelector("div.erkul-swap-dialog[role='dialog']")) return;
+        if (i === 10) await closeDialog();
+        await wait(80);
+      }
+    };
+    const waitDialogOpen = async () => {
+      for (let i = 0; i < 20; i++) {
+        const d = document.querySelector("div.erkul-swap-dialog[role='dialog']");
+        if (d) return d;
+        await wait(80);
+      }
+      return null;
     };
 
     /* 1. Select Ship */
@@ -1004,12 +1058,40 @@ function buildErkulBookmarkletHref() {
         }
       } else {
         addLog(`✅ 目前已是艦船：${data.ship}`);
+        const shareBtn = [...document.querySelectorAll("button")].find((b) => norm(b.textContent) === "share");
+        const actCard = shareBtn?.closest(".p-card, section, div.actions, [class*='action']") || shareBtn?.parentElement?.parentElement;
+        const rstBtn = actCard
+          ? [...actCard.querySelectorAll("button")].find((b) => /^reset/i.test(norm(b.textContent)))
+          : [...document.querySelectorAll("button")].find((b) => norm(b.textContent) === "reset" && !b.closest("erkul-weapon-panel, erkul-missile-panel"));
+        if (rstBtn) {
+          rstBtn.click();
+          await wait(160);
+          rstBtn.click();
+          await wait(500);
+          addLog("↺ 已自動連點兩次 Reset 還原原廠配裝");
+        }
       }
     } else {
       addLog(`⚠️ 找不到艦船選單，請確認目前在 erkul.games/calculator`, data.ship);
     }
 
-    /* 2. Apply each changed component using verified Erkul panel & card selectors */
+    /* 2. Expand weapon cards if any weapon changes exist so grouped slots become 1-to-1 */
+    if ((data.changes || []).some((c) => c.cat === "WeaponGun")) {
+      const wpPanel = document.querySelector("erkul-weapon-panel");
+      if (wpPanel) {
+        const expBtn = [...wpPanel.querySelectorAll("button")].find((b) => {
+          const t = norm(b.textContent);
+          return t === "expand weapons" || t === "expand all";
+        });
+        if (expBtn) {
+          expBtn.click();
+          await wait(350);
+          addLog("📂 已展開武器群組槽位");
+        }
+      }
+    }
+
+    /* 2b. Apply each changed component using verified Erkul panel & card selectors */
     const selectorMap = {
       WeaponGun: "erkul-weapon-panel .node-card--gun .va-g.is-modifiable.va-g--btn[role='button']",
       MissileLauncher: "erkul-missile-panel .mc-cc.is-modifiable.mc-cc--btn[role='button']",
@@ -1027,36 +1109,30 @@ function buildErkulBookmarkletHref() {
       let card = null;
       if (ch.stock) {
         const sn = norm(ch.stock);
-        card = cards.find((c) => norm(c.textContent).includes(sn));
+        const szTag = ch.size ? `s${ch.size}` : "";
+        card = cards.find((c) => {
+          const txt = norm(c.textContent);
+          return txt.includes(sn) && (!szTag || txt.includes(szTag));
+        }) || cards.find((c) => norm(c.textContent).includes(sn));
       }
-      if (!card && cards[ch.idx]) card = cards[ch.idx];
-      if (!card && cards[0]) card = cards[0];
+      if (!card && ch.removed) {
+        addLog(`⏭️ 已移除或略過：${ch.label}`);
+        continue;
+      }
+      if (!card && ch.cat !== "WeaponGun" && cards[ch.idx]) card = cards[ch.idx];
+      if (!card && ch.cat !== "WeaponGun" && cards[0]) card = cards[0];
       if (!card) {
         addLog(`⚠️ 找不到槽位 ${ch.label} → ${ch.removed ? "移除" : ch.target}`, ch.target || ch.stock);
         continue;
       }
 
+      await waitDialogClosed();
       card.scrollIntoView({ block: "center" });
-      await wait(120);
+      await wait(140);
       card.click();
-      await wait(400);
-
-      const dlg = document.querySelector("div.erkul-swap-dialog[role='dialog']");
+      const dlg = await waitDialogOpen();
       if (!dlg) {
         addLog(`⚠️ 無法開啟換件視窗：${ch.label}`, ch.target || ch.stock);
-        continue;
-      }
-
-      if (ch.removed) {
-        const rmBtn = dlg.querySelector("button.swap-remove");
-        if (rmBtn) {
-          rmBtn.click();
-          await wait(350);
-          addLog(`✅ 已移除：${ch.label}`);
-        } else {
-          await closeDialog();
-          addLog(`⚠️ 請手動移除：${ch.label}`);
-        }
         continue;
       }
 
@@ -1066,33 +1142,152 @@ function buildErkulBookmarkletHref() {
         await wait(120);
       }
 
-      const searchInp = dlg.querySelector(".swap-search input");
-      if (searchInp) {
-        setVal(searchInp, ch.target);
-        await wait(350);
+      if (ch.removed) {
+        const rmBtn = dlg.querySelector("button.swap-remove");
+        if (rmBtn) {
+          rmBtn.click();
+          await waitDialogClosed();
+          await wait(120);
+          addLog(`✅ 已移除：${ch.label}`);
+        } else {
+          await closeDialog();
+          await waitDialogClosed();
+          addLog(`⚠️ 請手動移除：${ch.label}`);
+        }
+        continue;
       }
 
-      const tn = norm(ch.target);
-      const rows = [...dlg.querySelectorAll("tr.swap-body-row")];
-      const match = rows.find((r) => {
-        const nm = r.querySelector("span.swap-row-name");
-        const txt = norm(nm?.getAttribute("title") || nm?.textContent || r.textContent);
-        return txt === tn;
-      }) || rows.find((r) => {
-        const nm = r.querySelector("span.swap-row-name");
-        const txt = norm(nm?.getAttribute("title") || nm?.textContent || r.textContent);
-        return txt.includes(tn);
-      });
+      const normItem = (s) => norm(s).replace(/['"’`]/g, "");
+      const searchInp = dlg.querySelector(".swap-search input");
+      const cleanQuery = String(ch.target || "").replace(/['"’`]/g, "").trim();
+      if (searchInp) {
+        setVal(searchInp, cleanQuery);
+        await wait(400);
+      }
+
+      const tn = normItem(ch.target);
+      const findMatch = () => {
+        const rows = [...dlg.querySelectorAll("tr.swap-body-row")];
+        return rows.find((r) => {
+          const nm = r.querySelector("span.swap-row-name");
+          return normItem(nm?.getAttribute("title") || nm?.textContent || r.textContent) === tn;
+        }) || rows.find((r) => {
+          const nm = r.querySelector("span.swap-row-name");
+          return normItem(nm?.getAttribute("title") || nm?.textContent || r.textContent).includes(tn);
+        });
+      };
+      let match = findMatch();
+      if (!match && searchInp && cleanQuery.includes(" ")) {
+        const fallbackToken = cleanQuery.split(/\s+/).sort((a, b) => b.length - a.length)[0];
+        setVal(searchInp, fallbackToken);
+        await wait(400);
+        match = findMatch();
+      }
+      if (!match && searchInp) {
+        setVal(searchInp, "");
+        await wait(350);
+        match = findMatch();
+      }
 
       if (match) {
         match.click();
-        await wait(380);
+        await waitDialogClosed();
+        await wait(120);
         addLog(`✅ ${ch.label} → ${ch.target}`);
       } else {
+        const sample = [...dlg.querySelectorAll("tr.swap-body-row span.swap-row-name")].slice(0, 3).map((x) => x.textContent.trim()).join(", ");
         await closeDialog();
-        addLog(`⚠️ 請手動套用：${ch.target}（點擊複製）`, ch.target);
+        await waitDialogClosed();
+        addLog(`⚠️ 請手動套用：${ch.target}（點擊複製）${sample ? ` [可見: ${sample}]` : ""}`, ch.target);
       }
     }
+    /* 2c. Sync SCM/NAV mode & exact Power Management pips to match WolfSCTool */
+    const targetPips = data.debug?.pips || null;
+    const pwrCardSync = [...document.querySelectorAll("erkul-power-management .erkul-power-card")].find((el) => el.offsetParent !== null)
+      || document.querySelector("erkul-power-management .erkul-power-card");
+    if (pwrCardSync && targetPips) {
+      const wantNav = data.mode === "nav" || data.mode === "sneak_nav";
+      const modeBtns = [...pwrCardSync.querySelectorAll("button, .p-togglebutton")];
+      const wantBtn = modeBtns.find((b) => norm(b.textContent) === (wantNav ? "nav" : "scm"));
+      if (wantBtn && !wantBtn.classList.contains("p-togglebutton-checked") && wantBtn.getAttribute("aria-pressed") !== "true") {
+        wantBtn.click();
+        await wait(250);
+      }
+
+      const cols = [...pwrCardSync.querySelectorAll("erkul-power-column")];
+      let coolIdx = 0;
+      const mapped = [];
+      for (const col of cols) {
+        const iconEl = col.querySelector(".seg-icon .erkul-icon, .erkul-icon");
+        const styleStr = String(iconEl?.getAttribute("style") || "");
+        let key = "";
+        if (styleStr.includes("weapons.png")) key = "weapons";
+        else if (styleStr.includes("engines.png")) key = "engines";
+        else if (styleStr.includes("shields.png")) key = "shields";
+        else if (styleStr.includes("quantum-drives.png")) key = "quantum";
+        else if (styleStr.includes("radars.png")) key = "radar";
+        else if (styleStr.includes("life-support.png")) key = "life";
+        else if (styleStr.includes("coolers.png")) key = `cool_${coolIdx++}`;
+        if (!key) continue;
+        const tgt = Number(targetPips[key]);
+        if (Number.isFinite(tgt)) mapped.push({ col, key, tgt });
+      }
+      const getColNum = (col) => {
+        const el = col.querySelector(".pcol-num");
+        return el ? (Number(String(el.textContent || "").trim()) || 0) : 0;
+      };
+      const setColVal = async (col, tgt) => {
+        let cur = getColNum(col);
+        if (cur === tgt) return;
+        const pwrBtn = col.querySelector("button.seg-icon");
+        if (tgt <= 0) {
+          if (cur > 0 && pwrBtn && !pwrBtn.disabled) {
+            pwrBtn.click();
+            await wait(100);
+          }
+          return;
+        }
+        const cells = [...col.querySelectorAll(".pcol-stack > .seg-cell")];
+        if (!cells.length) return;
+        const hs = cells.map((c) => c.getBoundingClientRect().height || 10);
+        const minH = Math.max(4, Math.min(...hs));
+        const accs = [];
+        let acc = 0;
+        for (let i = 0; i < cells.length; i++) {
+          acc += Math.max(1, Math.round(hs[i] / minH));
+          accs.push(acc);
+        }
+        let bestIdx = accs.findIndex((a) => a >= tgt);
+        if (bestIdx < 0) bestIdx = cells.length - 1;
+        cells[bestIdx].click();
+        await wait(110);
+        for (let step = 0; step < 3; step++) {
+          cur = getColNum(col);
+          if (cur === tgt) break;
+          if (cur < tgt && bestIdx + 1 < cells.length) {
+            bestIdx++;
+            cells[bestIdx].click();
+            await wait(100);
+          } else if (cur > tgt && bestIdx - 1 >= 0) {
+            bestIdx--;
+            cells[bestIdx].click();
+            await wait(100);
+          } else {
+            break;
+          }
+        }
+      };
+      /* Pass 1: decrease / turn off columns that currently exceed target so power is freed first */
+      for (const m of mapped) {
+        if (getColNum(m.col) > m.tgt) await setColVal(m.col, m.tgt);
+      }
+      /* Pass 2: increase columns that are below target */
+      for (const m of mapped) {
+        if (getColNum(m.col) < m.tgt) await setColVal(m.col, m.tgt);
+      }
+      addLog("⚡ 已自動同步電力模式與各系統電力格數");
+    }
+
     addLog("🎉 換件完成！正在比對 WolfSCTool 與 Erkul 數值...");
 
     /* 3. Live Stats Verification against WolfSCTool expected values */
@@ -1200,7 +1395,7 @@ function buildErkulBookmarkletHref() {
         mdLines.push(`| ${c.label} | ${wStr} | ${eStr} | ${status} |`);
         return `<tr style="border-top:1px solid #2a3040;"><td style="padding:3px 4px;">${c.label}</td><td style="padding:3px 4px;text-align:right;font-family:monospace;">${wStr}</td><td style="padding:3px 4px;text-align:right;font-family:monospace;">${eStr}</td><td style="padding:3px 4px;text-align:right;color:${color};white-space:nowrap;">${status}</td></tr>`;
       }).join("");
-      verifyBox.innerHTML = `<div style="background:#111318;border:1px solid #2d3548;border-radius:8px;padding:8px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;"><strong style="font-size:12px;">📊 數值比對（✅ ${passCnt} / ⚠️ ${warnCnt}）</strong><div style="display:flex;gap:4px;"><button id="wolf-btn-reverify" style="background:#282c37;color:#e2e8f0;border:1px solid #3f475c;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">🔄 重新比對</button><button id="wolf-btn-copy-cmp" style="background:#4f46e5;color:#fff;border:0;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">📋 複製報告</button></div></div><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="color:#94a3b8;text-align:left;"><th style="padding:2px 4px;">項目</th><th style="padding:2px 4px;text-align:right;">Wolf</th><th style="padding:2px 4px;text-align:right;">Erkul</th><th style="padding:2px 4px;text-align:right;">結果</th></tr></thead><tbody>${trs}</tbody></table><div style="margin-top:5px;font-size:10px;color:#94a3b8;">提示：若電力格數或 SCM/NAV 模式與 WolfSCTool 不同，調整後點「🔄 重新比對」即可更新。</div></div>`;
+      verifyBox.innerHTML = `<div style="background:#111318;border:1px solid #2d3548;border-radius:8px;padding:8px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;">📊 數值比對（✅ ${passCnt} / ⚠️ ${warnCnt}）</strong><div style="display:flex;gap:4px;"><button id="wolf-btn-reverify" style="background:#282c37;color:#e2e8f0;border:1px solid #3f475c;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">🔄 重新比對</button><button id="wolf-btn-copy-cmp" style="background:#4f46e5;color:#fff;border:0;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">📋 複製報告</button><button id="wolf-btn-copy-dbg" style="background:#334155;color:#fde68a;border:1px solid #475569;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;" title="複製含電力格數、組件與換件紀錄的完整除錯報告">🐛 Debug</button></div></div><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="color:#94a3b8;text-align:left;"><th style="padding:2px 4px;">項目</th><th style="padding:2px 4px;text-align:right;">Wolf</th><th style="padding:2px 4px;text-align:right;">Erkul</th><th style="padding:2px 4px;text-align:right;">結果</th></tr></thead><tbody>${trs}</tbody></table><div style="margin-top:5px;font-size:10px;color:#94a3b8;">提示：若電力格數或 SCM/NAV 模式與 WolfSCTool 不同，調整後點「🔄 重新比對」即可更新。</div></div>`;
       verifyBox.querySelector("#wolf-btn-reverify").onclick = () => renderVerify();
       verifyBox.querySelector("#wolf-btn-copy-cmp").onclick = async () => {
         try {
@@ -1209,6 +1404,36 @@ function buildErkulBookmarkletHref() {
           setTimeout(() => { const b = verifyBox.querySelector("#wolf-btn-copy-cmp"); if (b) b.textContent = "📋 複製報告"; }, 1800);
         } catch {
           prompt("請手動複製比對報告：", mdLines.join("\n"));
+        }
+      };
+      verifyBox.querySelector("#wolf-btn-copy-dbg").onclick = async () => {
+        const pwrCard = [...document.querySelectorAll("erkul-power-management .erkul-power-card")].find((el) => el.offsetParent !== null)
+          || document.querySelector("erkul-power-management .erkul-power-card");
+        const remPipTxt = String(pwrCard?.querySelector(".erkul-pips")?.textContent || "--").trim();
+        const totPipTxt = String(pwrCard?.querySelector(".erkul-pips + span")?.textContent || "--").trim();
+        const dbg = data.debug || {};
+        const dbgLines = [
+          ...mdLines,
+          "",
+          "#### Debug Context",
+          `- Rule: ${dbg.rule || "--"} | Mode: ${data.mode || "--"}`,
+          `- Wolf Power: ${dbg.used ?? "--"}/${dbg.totalGen ?? "--"} | Cooling: ${dbg.coolingPct ?? "--"}% (${dbg.coolGenTotal ?? "--"} cool/s)`,
+          `- Wolf Pips: ${JSON.stringify(dbg.pips || {})}`,
+          `- Erkul Pips Header: rem=${remPipTxt} ${totPipTxt}`,
+          `- Erkul Raw: EM=${er.estEm?.raw || "--"}, IR=${er.estIr?.raw || "--"}, ${er.csAxisTxt}=${er.cs?.raw || "--"}, Burst=${er.burstDps?.raw || "--"}, Sust=${er.sustainedDps?.raw || "--"}, ShdHP=${er.shieldHp?.raw || "--"}, ShdRegen=${er.shieldRegen?.raw || "--"}, Eff=${er.wpnEffPct?.raw || "--"}`,
+          "",
+          "#### Wolf Loadout",
+          ...(dbg.loadout || []).map((x) => `- ${x}`),
+          "",
+          "#### Bookmarklet Log",
+          ...logLines.map((x) => `- ${x}`)
+        ];
+        try {
+          await navigator.clipboard.writeText(dbgLines.join("\n"));
+          verifyBox.querySelector("#wolf-btn-copy-dbg").textContent = "✅ 已複製";
+          setTimeout(() => { const b = verifyBox.querySelector("#wolf-btn-copy-dbg"); if (b) b.textContent = "🐛 Debug"; }, 1800);
+        } catch {
+          prompt("請手動複製 Debug 報告：", dbgLines.join("\n"));
         }
       };
       hud.scrollTop = hud.scrollHeight;
@@ -1223,7 +1448,27 @@ function buildErkulBookmarkletHref() {
 function openErkulModal() {
   const payload = buildErkulExportPayload();
   const href = buildErkulBookmarkletHref();
-  $("erkul-bookmarklet-link").setAttribute("href", href);
+  const linkEl = $("erkul-bookmarklet-link");
+  linkEl.setAttribute("href", href);
+  const verBadge = $("erkul-bm-ver-badge");
+  if (verBadge) verBadge.textContent = `v${ERKUL_BM_VERSION}`;
+  const banner = $("erkul-bm-update-banner");
+  const installedVer = Number(localStorage.getItem(ERKUL_BM_VER_KEY) || 0);
+  if (banner) {
+    if (installedVer > 0 && installedVer < ERKUL_BM_VERSION) {
+      banner.textContent = `🔔 書籤小工具已更新至 v${ERKUL_BM_VERSION}（你上次安裝的是 v${installedVer}），請重新拖曳下方按鈕並刪除舊書籤！`;
+      banner.classList.remove("hidden");
+    } else if (installedVer === 0) {
+      banner.textContent = `💡 若你之前已安裝過舊版書籤，請重新拖曳下方最新 v${ERKUL_BM_VERSION} 按鈕並刪除舊書籤以啟用新版功能與修正。`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+  }
+  linkEl.ondragstart = () => {
+    localStorage.setItem(ERKUL_BM_VER_KEY, String(ERKUL_BM_VERSION));
+    if (banner) banner.classList.add("hidden");
+  };
   if (payload) {
     const cnt = payload.changes.length;
     $("erkul-diff-preview").textContent = cnt
@@ -2030,6 +2275,57 @@ function syncUrlHash() {
   params.set("rule", state.activeRuleId);
   if (Object.keys(changes).length) params.set("c", btoa(unescape(encodeURIComponent(JSON.stringify(changes)))));
   history.replaceState(null, "", `#${params.toString()}`);
+  try {
+    localStorage.setItem(LAST_LOADOUT_KEY, JSON.stringify({
+      ship: state.ship.className,
+      rule: state.activeRuleId,
+      mode: state.powerMode,
+      buildMode: state.buildMode,
+      changes
+    }));
+  } catch {}
+}
+
+function applySavedChangesToSlots(ch) {
+  if (!ch || typeof ch !== "object") return;
+  state.slots.forEach((s, i) => {
+    if (ch[i] === "__RM__") {
+      s.removed = true;
+      if (s.category === "WeaponGun") s.item = null;
+    } else if (ch[i] && state.itemMaps.byClass.has(ch[i])) {
+      s.removed = false;
+      s.item = state.itemMaps.byClass.get(ch[i]);
+      if (s.category === "MissileLauncher") {
+        const m = String(s.item.name || "").match(/MSD-(\d)(\d)(\d)/i);
+        if (m) { s.missileCount = Number(m[2]); s.missileSize = Number(m[3]); }
+      }
+    }
+    if (ch[`m${i}`] && state.itemMaps.byClass.has(ch[`m${i}`])) {
+      s.missileItem = state.itemMaps.byClass.get(ch[`m${i}`]);
+    }
+  });
+}
+
+function loadLastBuild() {
+  try {
+    const raw = localStorage.getItem(LAST_LOADOUT_KEY);
+    if (!raw) return false;
+    const saved = JSON.parse(raw);
+    if (!saved?.ship) return false;
+    const ship = state.ships.find((s) => s.className === saved.ship);
+    if (!ship) return false;
+    if (saved.rule && state.rules.some((r) => r.id === saved.rule)) state.activeRuleId = saved.rule;
+    selectShip(ship, false);
+    state.slots = extractShipSlots(ship, state.itemMaps);
+    applySavedChangesToSlots(saved.changes);
+    if (saved.mode) state.powerMode = saved.mode;
+    if (saved.buildMode) state.buildMode = saved.buildMode;
+    renderPresets();
+    renderAll();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function loadFromHash() {
@@ -2045,20 +2341,7 @@ function loadFromHash() {
   const cRaw = params.get("c");
   if (cRaw) {
     try {
-      const ch = JSON.parse(decodeURIComponent(escape(atob(cRaw))));
-      state.slots.forEach((s, i) => {
-        if (ch[i] === "__RM__") s.removed = true;
-        else if (ch[i] && state.itemMaps.byClass.has(ch[i])) {
-          s.item = state.itemMaps.byClass.get(ch[i]);
-          if (s.category === "MissileLauncher") {
-            const m = String(s.item.name || "").match(/MSD-(\d)(\d)(\d)/i);
-            if (m) { s.missileCount = Number(m[2]); s.missileSize = Number(m[3]); }
-          }
-        }
-        if (ch[`m${i}`] && state.itemMaps.byClass.has(ch[`m${i}`])) {
-          s.missileItem = state.itemMaps.byClass.get(ch[`m${i}`]);
-        }
-      });
+      applySavedChangesToSlots(JSON.parse(decodeURIComponent(escape(atob(cRaw)))));
     } catch {}
   }
   renderPresets();
@@ -2215,6 +2498,7 @@ async function init() {
         state.powerMode = b.dataset.mode;
         state.manualPips = null;
         renderPowerAndKpis();
+        syncUrlHash();
       };
     });
     $("btn-pwr-auto").onclick = () => {
@@ -2243,7 +2527,10 @@ async function init() {
     };
     $("btn-copy-bookmarklet-code").onclick = async () => {
       await navigator.clipboard.writeText(buildErkulBookmarkletHref());
-      showToast("已複製書籤程式碼！可在瀏覽器新增書籤並貼入網址欄。");
+      localStorage.setItem(ERKUL_BM_VER_KEY, String(ERKUL_BM_VERSION));
+      const banner = $("erkul-bm-update-banner");
+      if (banner) banner.classList.add("hidden");
+      showToast(`已複製新版書籤程式碼（v${ERKUL_BM_VERSION}）！可在瀏覽器新增或更新書籤網址。`);
     };
     const copyErkulPayload = async () => {
       const p = buildErkulExportPayload();
@@ -2358,7 +2645,7 @@ async function init() {
     updateCartBadge();
 
     renderPresets();
-    if (!loadFromHash()) {
+    if (!loadFromHash() && !loadLastBuild()) {
       renderEmptyShipState();
     }
   } catch (err) {
