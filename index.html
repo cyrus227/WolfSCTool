@@ -66,6 +66,30 @@
       </div>
     </div>
 
+    <!-- Wolf MFD Bridge Status -->
+    <div id="wolf-mfd-bridge" class="connect-banner" style="margin-top:8px;">
+      <div class="connect-banner-text">
+        <strong id="wolf-mfd-status">Wolf MFD 未連線</strong>
+        <p id="wolf-mfd-detail"></p>
+      </div>
+    </div>
+
+    <!-- Wolf MFD Contract Measured Rate Ranking (detail; MFD shows summary only) -->
+    <section id="wolf-mfd-contracts" class="card" style="margin-top:8px;">
+      <h2>合約實測時薪排行（Wolf MFD）</h2>
+      <p id="wolf-mfd-contracts-hint" class="note">Wolf MFD 未連線，連線後顯示實測排行。</p>
+      <div class="table-wrap">
+        <table class="data-table" id="wolf-mfd-contracts-table">
+          <thead><tr>
+            <th>合約</th><th>完成</th><th>平均耗時</th><th>標記收入</th>
+            <th>平攤未標記</th><th>總收入</th><th>實測時薪</th><th>不計</th>
+          </tr></thead>
+          <tbody id="wolf-mfd-contracts-body"></tbody>
+        </table>
+      </div>
+      <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤（本機保存）。</p>
+    </section>
+
     <!-- Toast Banner -->
     <div id="toast" class="toast hidden"></div>
 
@@ -543,6 +567,8 @@
     </div>
   </div>
 
+  <script src="./wolfsc-bridge.js"></script>
+  <script src="./js/wolf-mfd-panel.js"></script>
   <script type="module" src="./js/app.js"></script>
 </body>
 </html>

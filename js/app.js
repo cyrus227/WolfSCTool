@@ -879,6 +879,42 @@ function renderAll() {
   renderContracts();
   renderCareer();
   renderPlaytime();
+  broadcastWolfMfdSummary();
+}
+
+// Wolf MFD 橋接：資料更新後廣播摘要（橋接不存在時無人接收，不影響原功能）
+function broadcastWolfMfdSummary() {
+  try {
+    if (!DATA) return;
+    const ct = DATA.contracts || {};
+    const estText = ($("kpi-ct-auec")?.textContent || "").replace(/[^0-9]/g, "");
+    window.dispatchEvent(new CustomEvent("wolfsc:summary", {
+      detail: {
+        blueprintsObtained: DATA.blueprints?.foundCount ?? null,
+        blueprintsTotal: DATA.blueprints?.totalCount ?? null,
+        trackedItems: DATA.items?.activeCount ?? null,
+        contractsAccepted: ct.acceptedCount ?? null,
+        contractsCompleted: ct.completedCount ?? null,
+        contractsFailed: ct.failedCount ?? null,
+        estimatedIncomeAuec: estText ? Number(estText) : null,
+        playtimeHours: DATA.playtime?.totalHours ?? null,
+        blueprintNames: (DATA.blueprints?.list || []).filter((b) => b.found).map((b) => b.name).slice(0, 200),
+        // 合約→歷史掉落藍圖對照（明細在本頁藍圖表；mfd 接取時查未取得者一行提醒）
+        contractBlueprintDrops: (() => {
+          const byContract = new Map();
+          for (const b of DATA.blueprints?.list || []) {
+            if (!b.droppedByContract || !b.name) continue;
+            if (!byContract.has(b.droppedByContract)) byContract.set(b.droppedByContract, []);
+            byContract.get(b.droppedByContract).push({ name: b.name, found: Boolean(b.found) });
+          }
+          return [...byContract.entries()].slice(0, 200)
+            .map(([contract, blueprints]) => ({ contract, blueprints: blueprints.slice(0, 50) }));
+        })(),
+        trackedItemNames: (DATA.items?.list || []).filter((x) => !x.likelyGone)
+          .map((x) => x.displayName || x.itemClass || "").filter(Boolean).slice(0, 200),
+      },
+    }));
+  } catch (e) { /* 橋接摘要失敗不影響儀表板 */ }
 }
 
 // ---------- Event Listeners ----------

@@ -1,3 +1,15 @@
+# AGENTS.md — WolfSCTool
+
+Write AGENTS.md in English unless it is necessary to use other language.
+Each AI Agent can create it's own segment, and only able to rewrite their own segment (Unless user says otherwise).
+AI(a) can read other AI's(b) segment and act accordingly, can comment what changed if AI(a) worked on AI(b) instruction; After AI(b) read the comment, AI(b) need to check those work, and change(or delete) their segment's instruction and allow to remove related comment in their segment.
+Add important change to this .md and trim outdate information from the AI's own segment.
+Avoid any personal data and information in it (names, account names, local paths, tokens, game/user data). User's data must store locally. Use .gitignore when needed to keep personal/local data out of the repository.
+
+---
+
+## Segment: Antigravity
+
 # WolfSCTool (`sc-log-dashboard-web`) — Project Context & Agent Guidelines
 
 This repository is a **100% static, zero-build GitHub Pages web application** (HTML + CSS + Vanilla ES Modules JS, no Node/bundler required at runtime) combining two Star Citizen tools under one unified dark minimalist dashboard:
@@ -134,3 +146,62 @@ sc-log-dashboard-web/
 
 - **GitHub Pages**: Only when explicitly requested by the user, push to `main` (or trigger `workflow_dispatch` on `.github/workflows/deploy.yml`). GitHub Actions runs `node scripts/build-catalogs.mjs` and deploys the site automatically.
 - **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:5173/`.
+
+
+---
+
+## Segment: Muse Spark
+
+Last updated: 2026-12-13. Scope: the Wolf MFD bridge on branch
+`wolf-mfd-bridge` (PR #1). Do not merge without the user's permission;
+`main` stays untouched until then. In this project pair, "web" is this
+dashboard and "mfd" is the Wolf MFD desktop app; web = detail,
+mfd = summary — avoid showing the same information in both.
+
+### Bridge contract
+
+- `wolfsc-bridge.js` (root): `WolfScBridge.getState/getSessions/
+  pushSummary/configure`. The mfd website tab injects apiBase/token via
+  `window.__WOLF_MFD_BRIDGE__` + `wolf-mfd-bridge` event; disabling the
+  bridge or rotating the token injects a clear-config event
+  (`wolfsc-bridge-cleared`) and polling must stop. Token lives in
+  sessionStorage only, never localStorage. No postMessage `*` fallback.
+- mfd bridge API: loopback `127.0.0.1:2943`, off by default, CORS locked
+  to `https://cyrus227.github.io`, token required on every endpoint.
+  `GET /api/state`, `GET /api/sessions`, `POST /api/import`.
+- `js/wolf-mfd-panel.js`: bridge status block. When configured, polls
+  `/api/state` every 15s (single timer + in-flight guard, backoff to 60s
+  on failure) and shows region/shard, session hourly rate, aUEC balance.
+  When unconfigured: one not-connected line, zero requests, no errors.
+  All rendering via `textContent` (no innerHTML with shard/names).
+- `js/app.js` broadcasts `wolfsc:summary` after `renderAll`; the panel
+  `pushSummary`s it when connected and content changed (JSON dedupe).
+  Payload: blueprint found/total, tracked items activeCount, contracts
+  accepted/completed/failed, estimated income, playtime hours,
+  blueprint/item names (capped 200 each), and `contractBlueprintDrops`
+  (contract -> historically dropped blueprints with `found`, from
+  Game.log-inferred `droppedByContract`; no history = no entry, never
+  invent a drop pool).
+
+### Features on this branch
+
+- Phase 1 (commit `7f0450f`): contract measured hourly-rate ranking
+  detail table (completions / average duration / tagged income / spread /
+  total / rate) reading `contractStats` from `/api/state`. Untagged income
+  is spread by completion count by mfd; each row can be flagged excluded
+  ("do not count"), persisted in localStorage, spread recalculated
+  immediately. Offline shows a hint and makes zero requests.
+- Phase 2 (commit `1d28854`): `pushSummary` includes
+  `contractBlueprintDrops` so mfd can remind on contract accept when an
+  unobtained blueprint drops; detail stays in this dashboard's blueprint
+  table.
+
+### Verification done
+
+- `node --check` on bridge/panel/app scripts; jsdom + mock bridge:
+  panel display, summary push, ranking exclusion recalculation,
+  offline zero requests and zero console errors; repeated ready events
+  fetch once; cleared event stops polling.
+- Not verified: real-browser Private Network Access after merge/deploy,
+  real mfd tab injection end-to-end. Revert path if merged: PR Revert
+  button.
