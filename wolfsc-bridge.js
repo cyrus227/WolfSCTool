@@ -16,8 +16,9 @@
  *
  * 設定來源（優先序）：
  *   1. Wolf MFD「網站」分頁嵌入時自動注入 window.__WOLF_MFD_BRIDGE__（apiBase + token）。
- *   2. 手動：window.WolfScBridge.configure({ apiBase, token })，存 localStorage。
- *      apiBase/token 在 Wolf MFD 設定頁「網站橋接」查看/複製（橋接預設關，需先開啟）。
+ *   2. 手動：window.WolfScBridge.configure({ apiBase, token })，只存 sessionStorage
+ *      （關閉分頁即消失；localStorage 以 origin 共享，同 origin 其他 Pages 專案
+ *      也讀得到 token，故不用）。apiBase/token 在 Wolf MFD 設定頁查看/複製。
  *
  * 安全：API 只在本機 127.0.0.1、CORS 只允許本網站 origin、需 token。
  *       本片段不把資料送到任何外部伺服器。
@@ -29,14 +30,28 @@
 
   function loadStored() {
     try {
-      var raw = window.localStorage.getItem(STORAGE_KEY);
+      // 清除舊版 localStorage 殘留 token（同 origin 共享，不安全）。
+      window.localStorage.removeItem(STORAGE_KEY);
+      var raw = window.sessionStorage.getItem(STORAGE_KEY);
       if (raw) config = JSON.parse(raw);
-    } catch (e) { /* localStorage 不可用時忽略 */ }
+    } catch (e) { /* storage 不可用時忽略 */ }
+  }
+  function clearConfig() {
+    config = null;
+    try { window.sessionStorage.removeItem(STORAGE_KEY); } catch (e) { /* 忽略 */ }
+    window.dispatchEvent(new CustomEvent('wolfsc-bridge-cleared'));
   }
   function applyInjected(cfg) {
     if (cfg && cfg.apiBase && cfg.token) {
-      config = { apiBase: String(cfg.apiBase).replace(/\/+$/, ''), token: String(cfg.token) };
-      window.dispatchEvent(new CustomEvent('wolfsc-bridge-ready', { detail: { apiBase: config.apiBase } }));
+      var next = { apiBase: String(cfg.apiBase).replace(/\/+$/, ''), token: String(cfg.token) };
+      var changed = !config || config.apiBase !== next.apiBase || config.token !== next.token;
+      config = next;
+      if (changed) {
+        window.dispatchEvent(new CustomEvent('wolfsc-bridge-ready', { detail: { apiBase: config.apiBase } }));
+      }
+    } else if (cfg === null) {
+      // MFD 橋接關閉/token 重生：清除舊 config，面板停輪詢。
+      if (config) clearConfig();
     }
   }
 
@@ -74,7 +89,7 @@
     configure: function (cfg) {
       if (!cfg || !cfg.apiBase || !cfg.token) throw new Error('configure 需要 { apiBase, token }');
       config = { apiBase: String(cfg.apiBase).replace(/\/+$/, ''), token: String(cfg.token) };
-      try { window.localStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) { /* 忽略 */ }
+      try { window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(config)); } catch (e) { /* 忽略 */ }
       return config.apiBase;
     },
     isConfigured: function () { return !!(config && config.apiBase && config.token); },
@@ -82,15 +97,9 @@
     getState: function () { return apiFetch('/api/state').then(function (d) { return d.state; }); },
     getSessions: function () { return apiFetch('/api/sessions').then(function (d) { return d.sessions; }); },
     pushSummary: function (summary) {
-      // postMessage fallback：被 iframe 嵌入 MFD 且 API 不可用時，改以 postMessage 回傳。
-      return apiFetch('/api/import', { method: 'POST', body: JSON.stringify(summary || {}) })
-        .catch(function (err) {
-          if (window.parent && window.parent !== window) {
-            window.parent.postMessage({ type: 'wolfsc:import', summary: summary || {} }, '*');
-            return { ok: true, via: 'postMessage' };
-          }
-          throw err;
-        });
+      // 不做 postMessage fallback：目標 origin 無法驗證時摘要可能送給任意 parent。
+      return apiFetch('/api/import', { method: 'POST', body: JSON.stringify(summary || {}) });
     },
+    clear: function () { clearConfig(); },
   };
 })();

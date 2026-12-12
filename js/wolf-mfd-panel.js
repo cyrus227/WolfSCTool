@@ -2,7 +2,7 @@
  * wolf-mfd-panel.js — Wolf MFD 橋接狀態小區塊
  *
  * 行為（橋接不存在時完全靜默，不影響網站原功能）：
- * - 未設定橋接（無 MFD 注入、無 localStorage configure）：只顯示「未連線」一行提示，不發請求、不報錯。
+ * - 未設定橋接（無 MFD 注入、無 sessionStorage configure）：只顯示「未連線」一行提示，不發請求、不報錯。
  * - 已設定：每 15 秒 GET /api/state，顯示 region/shard、session 時薪、aUEC 餘額；
  *   失敗時顯示未連線並退避重試（最長 60 秒），不刷 console error。
  * - 收到 app.js 的 wolfsc:summary 事件（資料更新）且橋接已連線時，
@@ -18,6 +18,8 @@
   var connected = false;
   var retryMs = 15000;
   var timer = null;
+  var inFlight = false;
+  var stopped = false;
   var lastSummaryJson = '';
   var pendingSummary = null;
 
@@ -56,11 +58,20 @@
     });
   }
 
+  function schedule() {
+    if (stopped) return;
+    clearTimeout(timer); // 單一 timer：先清舊的再排，避免並行 timer chain
+    timer = setTimeout(poll, retryMs);
+  }
+
   function poll() {
+    if (inFlight) return; // in-flight guard：ready 事件連發不重疊請求
     if (!window.WolfScBridge.isConfigured()) {
       setOffline('Wolf MFD 未連線（在 MFD 設定頁開啟橋接後，由 MFD 網站分頁開啟本頁）');
       return; // 未設定不輪詢；注入事件到達時再啟動
     }
+    stopped = false;
+    inFlight = true;
     window.WolfScBridge.getState().then(function (state) {
       retryMs = 15000;
       renderState(state);
@@ -69,8 +80,8 @@
       setOffline('Wolf MFD 未連線');
       retryMs = Math.min(retryMs * 2, 60000);
     }).then(function () {
-      clearTimeout(timer);
-      timer = setTimeout(poll, retryMs);
+      inFlight = false;
+      schedule();
     });
   }
 
@@ -80,7 +91,19 @@
       pushPending();
     }
   });
-  window.addEventListener('wolfsc-bridge-ready', function () { poll(); });
+  window.addEventListener('wolfsc-bridge-ready', function () {
+    stopped = false;
+    clearTimeout(timer);
+    poll();
+  });
+  // MFD 橋接關閉/token 重生清除 config：停輪詢、不再打舊 token。
+  window.addEventListener('wolfsc-bridge-cleared', function () {
+    stopped = true;
+    clearTimeout(timer);
+    timer = null;
+    retryMs = 15000;
+    setOffline('Wolf MFD 未連線（橋接已關閉）');
+  });
 
   poll();
 })();
