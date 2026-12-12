@@ -27,10 +27,97 @@
     return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('en-US');
   }
 
+  var EXCLUDED_KEY = 'wolfsc:contract-excluded';
+  var lastContractStats = null;
+
+  function loadExcluded() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(EXCLUDED_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveExcluded(list) {
+    try { localStorage.setItem(EXCLUDED_KEY, JSON.stringify(list)); } catch (e) {}
+  }
+
+  function fmtDuration(ms) {
+    if (ms === null || ms === undefined || isNaN(ms)) return '--';
+    var min = Math.round(ms / 60000);
+    return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm';
+  }
+
+  // 合約實測時薪排行明細（mfd 只顯示最高一行摘要，避免重複）。
+  // 排除標記存 localStorage；排除後未標記收入在其餘合約間依完成次數重新平攤。
+  function renderContracts(stats) {
+    lastContractStats = stats || null;
+    var body = document.getElementById('wolf-mfd-contracts-body');
+    var hint = document.getElementById('wolf-mfd-contracts-hint');
+    if (!body) return;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    var contracts = (stats && Array.isArray(stats.contracts)) ? stats.contracts : [];
+    if (!contracts.length) {
+      if (hint) hint.textContent = connected
+        ? '尚無合約實測資料（完成合約並入帳後顯示）。'
+        : 'Wolf MFD 未連線，連線後顯示實測排行。';
+      return;
+    }
+    if (hint) hint.textContent = '';
+    var excluded = loadExcluded();
+    var untagged = (stats.totals && stats.totals.untaggedIncomeAuec) || 0;
+    var includedCompletions = contracts.reduce(function (sum, c) {
+      return sum + (excluded.indexOf(c.name) >= 0 ? 0 : (c.completions || 0));
+    }, 0);
+    var rows = contracts.map(function (c) {
+      var isExcluded = excluded.indexOf(c.name) >= 0;
+      var allocated = (!isExcluded && includedCompletions > 0)
+        ? untagged * ((c.completions || 0) / includedCompletions) : 0;
+      var total = (c.taggedIncomeAuec || 0) + allocated;
+      var perHour = (!isExcluded && c.estimatedTotalDurationMs > 0)
+        ? total / (c.estimatedTotalDurationMs / 3600000) : null;
+      return { c: c, isExcluded: isExcluded, allocated: allocated, total: total, perHour: perHour };
+    }).sort(function (a, b) {
+      return ((b.perHour === null ? -1 : b.perHour) - (a.perHour === null ? -1 : a.perHour));
+    });
+    rows.forEach(function (r) {
+      var tr = document.createElement('tr');
+      if (r.isExcluded) tr.style.opacity = '0.45';
+      var cells = [
+        r.c.name, String(r.c.completions || 0), fmtDuration(r.c.avgDurationMs),
+        fmt(r.c.taggedIncomeAuec), fmt(Math.round(r.allocated)),
+        fmt(Math.round(r.total)),
+        r.perHour === null ? '--' : fmt(Math.round(r.perHour)) + ' aUEC/hr'
+      ];
+      cells.forEach(function (text) {
+        var td = document.createElement('td');
+        td.textContent = text; // textContent 防 XSS
+        tr.appendChild(td);
+      });
+      var tdCheck = document.createElement('td');
+      var checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = r.isExcluded;
+      checkbox.setAttribute('aria-label', '不計 ' + r.c.name);
+      checkbox.addEventListener('change', function () {
+        var list = loadExcluded();
+        if (checkbox.checked) {
+          if (list.indexOf(r.c.name) < 0) list.push(r.c.name);
+        } else {
+          list = list.filter(function (n) { return n !== r.c.name; });
+        }
+        saveExcluded(list);
+        renderContracts(lastContractStats); // 立即重算平攤與排行
+      });
+      tdCheck.appendChild(checkbox);
+      tr.appendChild(tdCheck);
+      body.appendChild(tr);
+    });
+  }
+
   function setOffline(text) {
     connected = false;
     if (statusEl) statusEl.textContent = text;
     if (detailEl) detailEl.textContent = '';
+    renderContracts(null);
   }
 
   function renderState(state) {
@@ -46,6 +133,7 @@
         ' · 時薪 ' + fmt(auec.lastFullHourPerHour) + ' aUEC/hr' +
         ' · 餘額 ' + fmt(auec.balance) + ' aUEC';
     }
+    renderContracts(state && state.contractStats);
   }
 
   function pushPending() {
