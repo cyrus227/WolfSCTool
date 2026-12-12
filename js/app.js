@@ -879,6 +879,31 @@ function renderAll() {
   renderContracts();
   renderCareer();
   renderPlaytime();
+  broadcastWolfMfdSummary();
+}
+
+// Wolf MFD 橋接：資料更新後廣播摘要（橋接不存在時無人接收，不影響原功能）
+function broadcastWolfMfdSummary() {
+  try {
+    if (!DATA) return;
+    const ct = DATA.contracts || {};
+    const estText = ($("kpi-ct-auec")?.textContent || "").replace(/[^0-9]/g, "");
+    window.dispatchEvent(new CustomEvent("wolfsc:summary", {
+      detail: {
+        blueprintsObtained: DATA.blueprints?.foundCount ?? null,
+        blueprintsTotal: DATA.blueprints?.totalCount ?? null,
+        trackedItems: DATA.items?.activeCount ?? null,
+        contractsAccepted: ct.acceptedCount ?? null,
+        contractsCompleted: ct.completedCount ?? null,
+        contractsFailed: ct.failedCount ?? null,
+        estimatedIncomeAuec: estText ? Number(estText) : null,
+        playtimeHours: DATA.playtime?.totalHours ?? null,
+        blueprintNames: (DATA.blueprints?.list || []).filter((b) => b.found).map((b) => b.name).slice(0, 200),
+        trackedItemNames: (DATA.items?.list || []).filter((x) => !x.likelyGone)
+          .map((x) => x.displayName || x.itemClass || "").filter(Boolean).slice(0, 200),
+      },
+    }));
+  } catch (e) { /* 橋接摘要失敗不影響儀表板 */ }
 }
 
 // ---------- Event Listeners ----------
