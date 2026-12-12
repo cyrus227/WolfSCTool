@@ -2,3 +2,11 @@ node_modules/
 .DS_Store
 Thumbs.db
 *.log
+.env
+.env.*
+!.env.example
+*.proto
+*.local
+Game.log
+logbackups/
+wolfsctool-backup*.json
