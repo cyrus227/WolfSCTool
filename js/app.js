@@ -899,6 +899,17 @@ function broadcastWolfMfdSummary() {
         estimatedIncomeAuec: estText ? Number(estText) : null,
         playtimeHours: DATA.playtime?.totalHours ?? null,
         blueprintNames: (DATA.blueprints?.list || []).filter((b) => b.found).map((b) => b.name).slice(0, 200),
+        // 合約→歷史掉落藍圖對照（明細在本頁藍圖表；mfd 接取時查未取得者一行提醒）
+        contractBlueprintDrops: (() => {
+          const byContract = new Map();
+          for (const b of DATA.blueprints?.list || []) {
+            if (!b.droppedByContract || !b.name) continue;
+            if (!byContract.has(b.droppedByContract)) byContract.set(b.droppedByContract, []);
+            byContract.get(b.droppedByContract).push({ name: b.name, found: Boolean(b.found) });
+          }
+          return [...byContract.entries()].slice(0, 200)
+            .map(([contract, blueprints]) => ({ contract, blueprints: blueprints.slice(0, 50) }));
+        })(),
         trackedItemNames: (DATA.items?.list || []).filter((x) => !x.likelyGone)
           .map((x) => x.displayName || x.itemClass || "").filter(Boolean).slice(0, 200),
       },
