@@ -888,6 +888,17 @@ function broadcastWolfMfdSummary() {
     if (!DATA) return;
     const ct = DATA.contracts || {};
     const estText = ($("kpi-ct-auec")?.textContent || "").replace(/[^0-9]/g, "");
+    // 合約原始名/英文名對照給收入排行顯示（本頁事件，不經橋接送出）
+    const contractNames = [];
+    const seenContractNames = new Set();
+    for (const c of [...(ct.topContracts || []), ...(ct.history || [])]) {
+      if (!c?.title || seenContractNames.has(c.title)) continue;
+      seenContractNames.add(c.title);
+      const enTitle = c.enTitle || (locIndex ? locIndex.resolveContractTitle(c.title).enTitle : "");
+      contractNames.push({ title: c.title, enTitle: enTitle || "" });
+      if (contractNames.length >= 500) break;
+    }
+    window.dispatchEvent(new CustomEvent("wolfsc:contract-names", { detail: contractNames }));
     window.dispatchEvent(new CustomEvent("wolfsc:summary", {
       detail: {
         blueprintsObtained: DATA.blueprints?.foundCount ?? null,

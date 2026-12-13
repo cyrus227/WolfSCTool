@@ -97,7 +97,7 @@
     <nav class="tabs">
       <button class="tab-btn active" data-tab="blueprints">藍圖總覽 <span id="tab-badge-bp" class="tab-badge">0</span></button>
       <button class="tab-btn" data-tab="items">物品與位置 <span id="tab-badge-items" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="contracts">任務與合約 <span id="tab-badge-contracts" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="contracts">合約與收入 <span id="tab-badge-contracts" class="tab-badge">0</span></button>
       <button class="tab-btn" data-tab="career">生涯統計</button>
       <button class="tab-btn" data-tab="wolf-mfd">Wolf MFD</button>
     </nav>
@@ -105,60 +105,31 @@
     <!-- TAB: WOLF MFD -->
     <section id="tab-wolf-mfd" class="tab-panel">
     <!-- Wolf MFD Bridge Status -->
-    <div id="wolf-mfd-bridge" class="connect-banner" style="margin-top:8px;">
-      <div class="connect-banner-text">
-        <strong id="wolf-mfd-status">Wolf MFD 未連線</strong>
-        <p id="wolf-mfd-detail"></p>
+    <div id="wolf-mfd-bridge" class="connect-banner wolf-mfd-connect" style="margin-top:8px;">
+      <div class="wolf-mfd-connect-head">
+        <div class="connect-banner-text">
+          <strong id="wolf-mfd-status">Wolf MFD 未連線</strong>
+          <p id="wolf-mfd-detail"></p>
+        </div>
+        <div class="wolf-mfd-connect-actions">
+          <button type="button" id="wolf-mfd-connect-toggle" class="btn btn-sm btn-secondary" aria-expanded="true" aria-controls="wolf-mfd-connect-body">摺疊</button>
+          <button type="button" id="wolf-mfd-disconnect" class="btn btn-sm btn-secondary">中斷</button>
+        </div>
+      </div>
+      <div id="wolf-mfd-connect-body" class="wolf-mfd-connect-body">
         <p class="note">在 Wolf MFD「網站」分頁開啟橋接，複製 API 位址與 token 貼到下方連線。Token 只存於本分頁 sessionStorage，關閉分頁即消失。</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
           <input id="wolf-mfd-api" class="text-input" type="url" value="http://127.0.0.1:2943" aria-label="Wolf MFD API 位址" style="min-width:210px;" />
           <input id="wolf-mfd-token" class="text-input" type="password" placeholder="Token" autocomplete="off" aria-label="Wolf MFD token" style="min-width:180px;" />
           <button type="button" id="wolf-mfd-connect" class="btn btn-sm btn-primary">連線</button>
-          <button type="button" id="wolf-mfd-disconnect" class="btn btn-sm btn-secondary">中斷</button>
         </div>
         <p id="wolf-mfd-connect-hint" class="note"></p>
       </div>
     </div>
 
-    <!-- Wolf MFD Playstyle Measured Rate (detail; MFD shows summary only) -->
-    <section id="wolf-mfd-playstyles" class="card" style="margin-top:8px;">
-      <h2>玩法實測時薪（Wolf MFD）</h2>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
-        <button type="button" class="btn btn-sm btn-primary wolf-mfd-window-btn" data-window="all" aria-pressed="true">全部</button>
-        <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d30" aria-pressed="false">30 天</button>
-        <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d7" aria-pressed="false">7 天</button>
-      </div>
-      <p id="wolf-mfd-playstyles-hint" class="note">Wolf MFD 未連線，連線後顯示玩法時薪。</p>
-      <div class="table-wrap">
-        <table class="data-table" id="wolf-mfd-playstyles-table">
-          <thead><tr>
-            <th>玩法</th><th>完成</th><th>總收入</th><th>估計耗時</th><th>實測時薪</th>
-          </tr></thead>
-          <tbody id="wolf-mfd-playstyles-body"></tbody>
-        </table>
-      </div>
-      <p class="note">時間窗同時套用到下方合約排行；分類調整與「不計」排除會即時反映到本表。</p>
-    </section>
-
-    <!-- Wolf MFD Contract Measured Rate Ranking (detail; MFD shows summary only) -->
-    <section id="wolf-mfd-contracts" class="card" style="margin-top:8px;">
-      <h2>合約實測時薪排行（Wolf MFD）</h2>
-      <p id="wolf-mfd-contracts-hint" class="note">Wolf MFD 未連線，連線後顯示實測排行。</p>
-      <div class="table-wrap">
-        <table class="data-table" id="wolf-mfd-contracts-table">
-          <thead><tr>
-            <th>合約</th><th>分類</th><th>完成</th><th>平均耗時</th><th>標記收入</th>
-            <th>平攤未標記</th><th>總收入</th><th>實測時薪</th><th>不計</th>
-          </tr></thead>
-          <tbody id="wolf-mfd-contracts-body"></tbody>
-        </table>
-      </div>
-      <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤；分類可手動調整（皆本機保存）。</p>
-    </section>
-
     <!-- Wolf MFD Black Box Replay (detail; MFD shows summary only) -->
     <section id="wolf-mfd-blackbox" class="card" style="margin-top:8px;">
-      <h2>黑盒子回放（Wolf MFD）</h2>
+      <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>黑盒子回放</span></h2>
       <p id="wolf-mfd-blackbox-hint" class="note">Wolf MFD 未連線，連線後顯示黑盒子事件。</p>
       <div class="table-wrap">
         <table class="data-table" id="wolf-mfd-blackbox-table">
@@ -278,7 +249,7 @@
       </div>
     </section>
 
-    <!-- TAB 3: CONTRACTS -->
+    <!-- TAB 3: CONTRACTS & INCOME -->
     <section id="tab-contracts" class="tab-panel">
       <div class="kpi-grid kpi-grid-6" style="margin-bottom:16px;">
         <div class="card kpi-card">
@@ -309,7 +280,9 @@
         </div>
       </div>
 
-      <div class="card panel-card" style="margin-bottom:16px;">
+      <div class="contracts-income-grid">
+        <div class="contracts-income-col">
+      <div class="card panel-card">
         <div class="panel-header">
           <div>
             <h2 class="panel-title">最常刷合約排行榜</h2>
@@ -355,6 +328,45 @@
           </table>
         </div>
         <div id="contracts-footer" class="table-footer"></div>
+      </div>
+        </div>
+        <div class="contracts-income-col">
+      <!-- Wolf MFD Playstyle Measured Rate (detail; MFD shows summary only) -->
+      <section id="wolf-mfd-playstyles" class="card panel-card">
+        <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>玩法實測時薪</span></h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
+          <button type="button" class="btn btn-sm btn-primary wolf-mfd-window-btn" data-window="all" aria-pressed="true">全部</button>
+          <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d30" aria-pressed="false">30 天</button>
+          <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d7" aria-pressed="false">7 天</button>
+        </div>
+        <p id="wolf-mfd-playstyles-hint" class="note">Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示玩法時薪。</p>
+        <div class="table-wrap">
+          <table class="data-table" id="wolf-mfd-playstyles-table">
+            <thead><tr>
+              <th>玩法</th><th>完成</th><th>總收入</th><th>估計耗時</th><th>實測時薪</th>
+            </tr></thead>
+            <tbody id="wolf-mfd-playstyles-body"></tbody>
+          </table>
+        </div>
+        <p class="note">時間窗同時套用到下方合約排行；分類調整與「不計」排除會即時反映到本表。</p>
+      </section>
+
+      <!-- Wolf MFD Contract Measured Rate Ranking (detail; MFD shows summary only) -->
+      <section id="wolf-mfd-contracts" class="card panel-card">
+        <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>合約實測時薪排行</span></h2>
+        <p id="wolf-mfd-contracts-hint" class="note">Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示實測排行。</p>
+        <div class="table-wrap">
+          <table class="data-table" id="wolf-mfd-contracts-table">
+            <thead><tr>
+              <th>合約</th><th>分類</th><th>完成</th><th>平均耗時</th><th>標記收入</th>
+              <th>平攤未標記</th><th>總收入</th><th>實測時薪</th><th>不計</th>
+            </tr></thead>
+            <tbody id="wolf-mfd-contracts-body"></tbody>
+          </table>
+        </div>
+        <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤；分類可手動調整（皆本機保存）。</p>
+      </section>
+        </div>
       </div>
     </section>
 

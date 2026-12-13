@@ -170,22 +170,35 @@ web = detail, mfd = summary — avoid showing the same information in both.
   to `https://cyrus227.github.io`, token required on every endpoint.
   `GET /api/state`, `GET /api/sessions`, `GET /api/blackbox`,
   `GET /api/blackbox/<id>`, `POST /api/import`.
-- All Wolf MFD UI lives in the dedicated "Wolf MFD" tab
-  (`#tab-wolf-mfd`): bridge status, playstyle table, contract ranking,
-  black box. The tab has a connect form (API base default
-  `http://127.0.0.1:2943` + password token input, connect/disconnect
-  buttons calling `configure`/`clear`; token input is cleared after
-  connect and never re-filled) so users never need the console.
-  Polling runs only while the Wolf MFD tab is active and configured;
+- Bridge status/connect form and the black box live in the dedicated
+  "Wolf MFD" tab (`#tab-wolf-mfd`); income detail (playstyle table +
+  contract ranking) lives in the right column of the renamed
+  "合約與收入" tab (`#tab-contracts`), beside the farmed-contracts
+  leaderboard and contract history in the left column
+  (`.contracts-income-grid`, stacks under 1200px). The connect form
+  (API base default `http://127.0.0.1:2943` + password token input,
+  connect/disconnect buttons calling `configure`/`clear`; token input
+  is cleared after connect and never re-filled) means users never need
+  the console. On successful connect the connect area auto-collapses
+  (expand/disconnect buttons stay visible; manual expand survives
+  polls); while disconnected it stays expanded. Polling runs while
+  either the Wolf MFD or the 合約與收入 tab is active and configured;
   switching away stops the timer, switching back resumes (single init,
-  summary push unchanged).
+  summary push unchanged). Section titles carry an inline SVG "W" mark
+  mirroring the mfd top-left brand-mark instead of a "（Wolf MFD）"
+  suffix (no external asset).
 - `js/wolf-mfd-panel.js`: bridge detail blocks. When configured, polls
   `/api/state` every 15s (single timer + in-flight guard, backoff to 60s
   on failure; unchanged stats signature skips re-render so selects are
   not interrupted) and shows region/shard, session hourly rate, aUEC
   balance. When unconfigured: not-connected hints, zero requests, no
   errors. All rendering via `textContent` (no innerHTML with names/titles).
-- `js/app.js` broadcasts `wolfsc:summary` after `renderAll`; the panel
+- `js/app.js` broadcasts `wolfsc:summary` after `renderAll`, plus a
+  page-local `wolfsc:contract-names` list ({title, enTitle} deduped
+  from `topContracts` + `history`, capped 500, never sent over the
+  bridge) so the contract ranking can show the original title in bold
+  with the English subtitle; the mfd name is matched against either
+  title or enTitle, falling back to the mfd name when unmatched. The panel
   `pushSummary`s it when connected and content changed (JSON dedupe).
   Payload: blueprint found/total, tracked items activeCount, contracts
   accepted/completed/failed, estimated income, playtime hours,
@@ -242,7 +255,13 @@ web = detail, mfd = summary — avoid showing the same information in both.
   blocks inside `#tab-wolf-mfd`, connect form configure + token
   sessionStorage-only and cleared from DOM, no poll while tab hidden,
   resume on return, disconnect clears token and stops polling
-  (21 checks); real bridge: configure
+  (21 checks); income layout: playstyle/ranking inside
+  `#tab-contracts` right column, black box + connect stay in
+  `#tab-wolf-mfd`, tab renamed, W-mark titles without the suffix,
+  connect auto-collapse on success with expand/disconnect retained
+  and re-expand on disconnect, polling resumes in the contracts tab
+  without duplicate timers, contract name bold + English subtitle via
+  title/enTitle match with mfd-name fallback; real bridge: configure
   fires ready once, token sessionStorage-only, black box endpoints and
   id encoding, unconfigured calls reject without fetching.
 - Not verified: real mfd bridge end-to-end (playstyleStats/blackbox
