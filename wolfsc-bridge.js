@@ -18,7 +18,7 @@
  *
  * 設定來源：
  *   本網站不嵌入 Wolf MFD，以一般瀏覽器開啟。使用者在 Wolf MFD 網站分頁開啟橋接後，
- *   於本頁呼叫一次 window.WolfScBridge.configure({ apiBase, token }) 完成設定
+ *   於本頁「Wolf MFD」tab 的連線表單填入 apiBase/token 完成設定
  *   （apiBase/token 在 Wolf MFD 網站分頁查看/複製）；configure 會發出
  *   wolfsc-bridge-ready 事件讓面板立即開始輪詢。設定只存 sessionStorage
  *   （關閉分頁即消失；localStorage 以 origin 共享，同 origin 其他 Pages 專案

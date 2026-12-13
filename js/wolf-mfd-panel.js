@@ -2,8 +2,10 @@
  * wolf-mfd-panel.js — Wolf MFD 橋接明細區塊（web = 明細，mfd = 摘要）
  *
  * 行為（橋接不存在時完全靜默，不影響網站原功能）：
- * - 未設定橋接（無 sessionStorage configure）：只顯示「未連線」提示，不發請求、不報錯。
- *   本網站不嵌入 Wolf MFD；使用者於本頁 configure 一次後（wolfsc-bridge-ready）開始輪詢。
+ * - 所有 Wolf MFD UI 位於「Wolf MFD」tab；未設定橋接時只顯示連線表單
+ *   （API 位址 + token，token 只存 sessionStorage、不回填明文），不發請求。
+ * - 輪詢只在 Wolf MFD tab 可見且已設定時運作；切走停 timer、切回續輪詢，
+ *   不重複初始化。summary push 行為不變（已連線且內容變更才送）。
  * - 已設定：每 15 秒 GET /api/state，顯示 region/shard、session 時薪、aUEC 餘額，
  *   並渲染玩法時薪表（全部/30天/7天窗）與合約實測時薪排行（含分類調整與「不計」排除，
  *   兩者皆存 localStorage 並即時重算玩法表）。失敗時顯示未連線並退避重試（最長 60 秒），
@@ -19,6 +21,10 @@
   var el = document.getElementById('wolf-mfd-bridge');
   if (!el || !window.WolfScBridge) return;
 
+  var tabPanel = document.getElementById('tab-wolf-mfd');
+  function tabVisible() {
+    return !tabPanel || tabPanel.classList.contains('active');
+  }
   var statusEl = document.getElementById('wolf-mfd-status');
   var detailEl = document.getElementById('wolf-mfd-detail');
   var connected = false;
@@ -617,15 +623,16 @@
   }
 
   function schedule() {
-    if (stopped) return;
+    if (stopped || !tabVisible()) return;
     clearTimeout(timer); // 單一 timer：先清舊的再排，避免並行 timer chain
     timer = setTimeout(poll, retryMs);
   }
 
   function poll() {
+    if (!tabVisible()) return; // 非 Wolf MFD tab 不輪詢
     if (inFlight) return; // in-flight guard：ready 事件連發不重疊請求
     if (!window.WolfScBridge.isConfigured()) {
-      setOffline('Wolf MFD 未連線（在 MFD 設定頁開啟橋接後，於本頁完成一次連線設定）');
+      setOffline('Wolf MFD 未連線（在 MFD 網站分頁開啟橋接後，於上方填入 API 位址與 token 連線）');
       return; // 未設定不輪詢；configure 事件到達時再啟動
     }
     stopped = false;
@@ -642,6 +649,44 @@
       schedule();
     });
   }
+
+  // ---- 連線設定 UI（免 console） ----
+  var apiInput = document.getElementById('wolf-mfd-api');
+  var tokenInput = document.getElementById('wolf-mfd-token');
+  var connectHint = document.getElementById('wolf-mfd-connect-hint');
+  function setConnectHint(text) { if (connectHint) connectHint.textContent = text; }
+  if (window.WolfScBridge.isConfigured()) {
+    if (tokenInput) tokenInput.placeholder = 'Token（已儲存於本分頁）';
+    setConnectHint('已儲存連線設定；切到此 tab 時自動輪詢。');
+  }
+  var connectBtn = document.getElementById('wolf-mfd-connect');
+  if (connectBtn) connectBtn.addEventListener('click', function () {
+    var apiBase = apiInput ? apiInput.value.trim() : '';
+    var token = tokenInput ? tokenInput.value.trim() : '';
+    if (!apiBase || !token) { setConnectHint('請填 API 位址與 token（在 Wolf MFD 網站分頁複製）。'); return; }
+    try {
+      window.WolfScBridge.configure({ apiBase: apiBase, token: token });
+      if (tokenInput) { tokenInput.value = ''; tokenInput.placeholder = 'Token（已儲存於本分頁）'; }
+      setConnectHint('連線設定已儲存（sessionStorage），正在連線…');
+    } catch (e) { setConnectHint('連線設定失敗：' + (e && e.message ? e.message : '未知錯誤')); }
+  });
+  var disconnectBtn = document.getElementById('wolf-mfd-disconnect');
+  if (disconnectBtn) disconnectBtn.addEventListener('click', function () {
+    window.WolfScBridge.clear();
+    if (tokenInput) { tokenInput.value = ''; tokenInput.placeholder = 'Token'; }
+    setConnectHint('已中斷並清除本分頁的 token。');
+  });
+
+  // Tab 切換：可見才輪詢；切走停 timer（不重複初始化、summary push 保留）。
+  Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function (btn) {
+    btn.addEventListener('click', function () {
+      if (btn.getAttribute('data-tab') === 'wolf-mfd') {
+        if (window.WolfScBridge.isConfigured()) { stopped = false; clearTimeout(timer); setTimeout(poll, 0); } // 等 app.js 切換 active 後再 poll
+      } else {
+        clearTimeout(timer); timer = null;
+      }
+    });
+  });
 
   window.addEventListener('wolfsc:summary', function (e) {
     if (e && e.detail) {

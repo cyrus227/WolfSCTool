@@ -170,6 +170,15 @@ web = detail, mfd = summary — avoid showing the same information in both.
   to `https://cyrus227.github.io`, token required on every endpoint.
   `GET /api/state`, `GET /api/sessions`, `GET /api/blackbox`,
   `GET /api/blackbox/<id>`, `POST /api/import`.
+- All Wolf MFD UI lives in the dedicated "Wolf MFD" tab
+  (`#tab-wolf-mfd`): bridge status, playstyle table, contract ranking,
+  black box. The tab has a connect form (API base default
+  `http://127.0.0.1:2943` + password token input, connect/disconnect
+  buttons calling `configure`/`clear`; token input is cleared after
+  connect and never re-filled) so users never need the console.
+  Polling runs only while the Wolf MFD tab is active and configured;
+  switching away stops the timer, switching back resumes (single init,
+  summary push unchanged).
 - `js/wolf-mfd-panel.js`: bridge detail blocks. When configured, polls
   `/api/state` every 15s (single timer + in-flight guard, backoff to 60s
   on failure; unchanged stats signature skips re-render so selects are
@@ -229,7 +238,11 @@ web = detail, mfd = summary — avoid showing the same information in both.
   recalculation, exclusion re-spread reflected in both tables, black
   box list/select/canvas draw/event+trigger markers, record caching,
   re-poll throttling with selection and DOM preserved, cleared event
-  stops requests, XSS name rendered as text; real bridge: configure
+  stops requests, XSS name rendered as text; Wolf MFD tab: all bridge
+  blocks inside `#tab-wolf-mfd`, connect form configure + token
+  sessionStorage-only and cleared from DOM, no poll while tab hidden,
+  resume on return, disconnect clears token and stops polling
+  (21 checks); real bridge: configure
   fires ready once, token sessionStorage-only, black box endpoints and
   id encoding, unconfigured calls reject without fetching.
 - Not verified: real mfd bridge end-to-end (playstyleStats/blackbox
