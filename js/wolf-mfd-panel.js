@@ -2,10 +2,12 @@
  * wolf-mfd-panel.js — Wolf MFD 橋接明細區塊（web = 明細，mfd = 摘要）
  *
  * 行為（橋接不存在時完全靜默，不影響網站原功能）：
- * - 所有 Wolf MFD UI 位於「Wolf MFD」tab；未設定橋接時只顯示連線表單
+ * - 連線區與黑盒子位於「Wolf MFD」tab；收入明細（玩法時薪、合約實測
+ *   時薪排行）位於「合約與收入」tab 右側。未設定橋接時只顯示連線表單
  *   （API 位址 + token，token 只存 sessionStorage、不回填明文），不發請求。
- * - 輪詢只在 Wolf MFD tab 可見且已設定時運作；切走停 timer、切回續輪詢，
- *   不重複初始化。summary push 行為不變（已連線且內容變更才送）。
+ *   連線成功自動摺疊連線區（保留展開/中斷按鈕），未連線時展開。
+ * - 輪詢只在 Wolf MFD 或合約與收入 tab 可見且已設定時運作；切走停
+ *   timer、切回續輪詢，不重複初始化。summary push 行為不變。
  * - 已設定：每 15 秒 GET /api/state，顯示 region/shard、session 時薪、aUEC 餘額，
  *   並渲染玩法時薪表（全部/30天/7天窗）與合約實測時薪排行（含分類調整與「不計」排除，
  *   兩者皆存 localStorage 並即時重算玩法表）。失敗時顯示未連線並退避重試（最長 60 秒），
@@ -21,15 +23,41 @@
   var el = document.getElementById('wolf-mfd-bridge');
   if (!el || !window.WolfScBridge) return;
 
-  var tabPanel = document.getElementById('tab-wolf-mfd');
+  var tabPanels = [
+    document.getElementById('tab-wolf-mfd'),
+    document.getElementById('tab-contracts') // 收入明細在此 tab，輪詢需同步運作
+  ].filter(Boolean);
   function tabVisible() {
-    return !tabPanel || tabPanel.classList.contains('active');
+    return !tabPanels.length || tabPanels.some(function (panel) {
+      return panel.classList.contains('active');
+    });
   }
+
+  // ---- 連線區摺疊：連線成功自動摺疊，未連線展開；手動展開不被 poll 蓋掉 ----
+  var connectBody = document.getElementById('wolf-mfd-connect-body');
+  var connectToggle = document.getElementById('wolf-mfd-connect-toggle');
+  var connectExpanded = true;
+  function applyConnectCollapse() {
+    if (connectBody) connectBody.classList.toggle('hidden', !connectExpanded);
+    if (connectToggle) {
+      connectToggle.textContent = connectExpanded ? '摺疊' : '展開';
+      connectToggle.setAttribute('aria-expanded', connectExpanded ? 'true' : 'false');
+    }
+  }
+  function setConnectExpanded(expanded) {
+    connectExpanded = !!expanded;
+    applyConnectCollapse();
+  }
+  if (connectToggle) connectToggle.addEventListener('click', function () {
+    setConnectExpanded(!connectExpanded);
+  });
+  applyConnectCollapse();
   var statusEl = document.getElementById('wolf-mfd-status');
   var detailEl = document.getElementById('wolf-mfd-detail');
   var connected = false;
   var retryMs = 15000;
   var timer = null;
+  var resumeTimer = null;
   var inFlight = false;
   var stopped = false;
   var lastSummaryJson = '';
@@ -100,6 +128,16 @@
   // ---- 玩法/合約統計（時間窗） ----
   var WINDOWS = ['all', 'd30', 'd7'];
   var currentWindow = 'all';
+  // 合約原始名/英文名對照（app.js 由 topContracts/history 廣播，不經橋接送出）；
+  // mfd 名以 title 或 enTitle 任一命中，找不到就用 mfd 名。
+  var contractNameMap = {};
+  var contractNameSig = '';
+  function normContractName(name) {
+    return String(name || '').trim().toLowerCase();
+  }
+  function lookupContractName(mfdName) {
+    return contractNameMap[normContractName(mfdName)] || null;
+  }
   var lastWindows = null; // { all:{contractStats,categories}, d30:{...}, d7:{...} }
   var lastStatsSig = '';
 
@@ -146,7 +184,7 @@
     if (!rows.length) {
       if (hint) hint.textContent = connected
         ? '尚無合約實測資料（完成合約並入帳後顯示）。'
-        : 'Wolf MFD 未連線，連線後顯示玩法時薪。';
+        : 'Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示玩法時薪。';
       return;
     }
     if (hint) hint.textContent = '';
@@ -205,14 +243,26 @@
     if (!rows.length) {
       if (hint) hint.textContent = connected
         ? '尚無合約實測資料（完成合約並入帳後顯示）。'
-        : 'Wolf MFD 未連線，連線後顯示實測排行。';
+        : 'Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示實測排行。';
       return;
     }
     if (hint) hint.textContent = '';
     rows.forEach(function (r) {
       var tr = document.createElement('tr');
       if (r.isExcluded) tr.style.opacity = '0.45';
-      tr.appendChild(td(r.c.name));
+      var tdName = document.createElement('td');
+      var nameInfo = lookupContractName(r.c.name);
+      var strong = document.createElement('strong');
+      strong.textContent = (nameInfo && nameInfo.title) ? nameInfo.title : r.c.name;
+      tdName.appendChild(strong);
+      if (nameInfo && nameInfo.enTitle &&
+          normContractName(nameInfo.enTitle) !== normContractName(nameInfo.title)) {
+        var sub = document.createElement('span');
+        sub.className = 'contract-name-sub';
+        sub.textContent = nameInfo.enTitle;
+        tdName.appendChild(sub);
+      }
+      tr.appendChild(tdName);
       var tdCat = document.createElement('td');
       var select = document.createElement('select');
       select.className = 'select-input';
@@ -270,7 +320,8 @@
     try {
       return JSON.stringify({
         w: currentWindow, data: windowData(),
-        excluded: loadExcluded(), categories: loadCategoryOverrides(), connected: connected
+        excluded: loadExcluded(), categories: loadCategoryOverrides(), connected: connected,
+        names: contractNameSig
       });
     } catch (e) { return String(Date.now()); }
   }
@@ -579,6 +630,7 @@
 
   function setOffline(text) {
     connected = false;
+    setConnectExpanded(true); // 未連線展開連線區
     if (statusEl) statusEl.textContent = text;
     if (detailEl) detailEl.textContent = '';
     lastWindows = null;
@@ -587,6 +639,7 @@
   }
 
   function renderState(state) {
+    if (!connected) setConnectExpanded(false); // 連線成功摺疊（只在轉換時，之後手動展開保留）
     connected = true;
     var shard = (state && state.shard) || {};
     var auec = (state && state.auec) || {};
@@ -629,7 +682,7 @@
   }
 
   function poll() {
-    if (!tabVisible()) return; // 非 Wolf MFD tab 不輪詢
+    if (!tabVisible()) return; // 非 Wolf MFD / 合約與收入 tab 不輪詢
     if (inFlight) return; // in-flight guard：ready 事件連發不重疊請求
     if (!window.WolfScBridge.isConfigured()) {
       setOffline('Wolf MFD 未連線（在 MFD 網站分頁開啟橋接後，於上方填入 API 位址與 token 連線）');
@@ -657,7 +710,7 @@
   function setConnectHint(text) { if (connectHint) connectHint.textContent = text; }
   if (window.WolfScBridge.isConfigured()) {
     if (tokenInput) tokenInput.placeholder = 'Token（已儲存於本分頁）';
-    setConnectHint('已儲存連線設定；切到此 tab 時自動輪詢。');
+    setConnectHint('已儲存連線設定；切到 Wolf MFD 或合約與收入 tab 時自動輪詢。');
   }
   var connectBtn = document.getElementById('wolf-mfd-connect');
   if (connectBtn) connectBtn.addEventListener('click', function () {
@@ -673,21 +726,46 @@
   var disconnectBtn = document.getElementById('wolf-mfd-disconnect');
   if (disconnectBtn) disconnectBtn.addEventListener('click', function () {
     window.WolfScBridge.clear();
+    setConnectExpanded(true);
     if (tokenInput) { tokenInput.value = ''; tokenInput.placeholder = 'Token'; }
     setConnectHint('已中斷並清除本分頁的 token。');
   });
 
-  // Tab 切換：可見才輪詢；切走停 timer（不重複初始化、summary push 保留）。
+  // Tab 切換：Wolf MFD / 合約與收入 tab 可見才輪詢；切走停 timer（不重複初始化、summary push 保留）。
   Array.prototype.forEach.call(document.querySelectorAll('.tab-btn'), function (btn) {
     btn.addEventListener('click', function () {
-      if (btn.getAttribute('data-tab') === 'wolf-mfd') {
-        if (window.WolfScBridge.isConfigured()) { stopped = false; clearTimeout(timer); setTimeout(poll, 0); } // 等 app.js 切換 active 後再 poll
+      var tab = btn.getAttribute('data-tab');
+      if (tab === 'wolf-mfd' || tab === 'contracts') {
+        // 本 handler 先於 app.js 註冊：target 尚未 active = 真切換；已 active = 連點同 tab，不重複 poll。
+        var target = document.getElementById('tab-' + tab);
+        var alreadyActive = !!(target && target.classList.contains('active'));
+        if (!alreadyActive && window.WolfScBridge.isConfigured()) {
+          stopped = false; clearTimeout(timer); clearTimeout(resumeTimer);
+          resumeTimer = setTimeout(poll, 0); // 等 app.js 切換 active 後再 poll
+        }
       } else {
         clearTimeout(timer); timer = null;
       }
     });
   });
 
+  window.addEventListener('wolfsc:contract-names', function (e) {
+    var list = (e && Array.isArray(e.detail)) ? e.detail : [];
+    var sig = JSON.stringify(list);
+    if (sig === contractNameSig) return; // 對照無變化不重繪，不打斷 select/勾選
+    contractNameSig = sig;
+    contractNameMap = {};
+    list.forEach(function (item) {
+      if (!item || typeof item.title !== 'string' || !item.title) return;
+      var info = {
+        title: item.title,
+        enTitle: typeof item.enTitle === 'string' ? item.enTitle : ''
+      };
+      contractNameMap[normContractName(info.title)] = info;
+      if (info.enTitle) contractNameMap[normContractName(info.enTitle)] = info;
+    });
+    renderStats(true);
+  });
   window.addEventListener('wolfsc:summary', function (e) {
     if (e && e.detail) {
       pendingSummary = e.detail;
