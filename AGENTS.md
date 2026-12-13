@@ -152,28 +152,30 @@ sc-log-dashboard-web/
 
 ## Segment: Muse Spark
 
-Last updated: 2026-12-13. Scope: the Wolf MFD bridge on branch
-`wolf-mfd-bridge` (PR #1). Do not merge without the user's permission;
-`main` stays untouched until then. In this project pair, "web" is this
-dashboard and "mfd" is the Wolf MFD desktop app; web = detail,
-mfd = summary — avoid showing the same information in both.
+Last updated: 2026-12-13. Scope: the Wolf MFD bridge. PR #1 is merged
+into `main`; do not push without the user's permission. In this project
+pair, "web" is this dashboard and "mfd" is the Wolf MFD desktop app;
+web = detail, mfd = summary — avoid showing the same information in both.
 
 ### Bridge contract
 
 - `wolfsc-bridge.js` (root): `WolfScBridge.getState/getSessions/
-  pushSummary/configure`. The mfd website tab injects apiBase/token via
-  `window.__WOLF_MFD_BRIDGE__` + `wolf-mfd-bridge` event; disabling the
-  bridge or rotating the token injects a clear-config event
-  (`wolfsc-bridge-cleared`) and polling must stop. Token lives in
-  sessionStorage only, never localStorage. No postMessage `*` fallback.
+  getBlackBox/getBlackBoxRecord(id)/pushSummary/configure/clear`.
+  The site is NOT embedded in mfd; it opens in a normal browser and the
+  user calls `configure({apiBase, token})` once per tab session, which
+  fires `wolfsc-bridge-ready` so the panel starts polling immediately.
+  Token lives in sessionStorage only, never localStorage. No postMessage
+  `*` fallback. Unconfigured API calls reject (never throw sync, never fetch).
 - mfd bridge API: loopback `127.0.0.1:2943`, off by default, CORS locked
   to `https://cyrus227.github.io`, token required on every endpoint.
-  `GET /api/state`, `GET /api/sessions`, `POST /api/import`.
-- `js/wolf-mfd-panel.js`: bridge status block. When configured, polls
+  `GET /api/state`, `GET /api/sessions`, `GET /api/blackbox`,
+  `GET /api/blackbox/<id>`, `POST /api/import`.
+- `js/wolf-mfd-panel.js`: bridge detail blocks. When configured, polls
   `/api/state` every 15s (single timer + in-flight guard, backoff to 60s
-  on failure) and shows region/shard, session hourly rate, aUEC balance.
-  When unconfigured: one not-connected line, zero requests, no errors.
-  All rendering via `textContent` (no innerHTML with shard/names).
+  on failure; unchanged stats signature skips re-render so selects are
+  not interrupted) and shows region/shard, session hourly rate, aUEC
+  balance. When unconfigured: not-connected hints, zero requests, no
+  errors. All rendering via `textContent` (no innerHTML with names/titles).
 - `js/app.js` broadcasts `wolfsc:summary` after `renderAll`; the panel
   `pushSummary`s it when connected and content changed (JSON dedupe).
   Payload: blueprint found/total, tracked items activeCount, contracts
@@ -183,25 +185,54 @@ mfd = summary — avoid showing the same information in both.
   Game.log-inferred `droppedByContract`; no history = no entry, never
   invent a drop pool).
 
-### Features on this branch
+### Features
 
-- Phase 1 (commit `7f0450f`): contract measured hourly-rate ranking
-  detail table (completions / average duration / tagged income / spread /
-  total / rate) reading `contractStats` from `/api/state`. Untagged income
-  is spread by completion count by mfd; each row can be flagged excluded
-  ("do not count"), persisted in localStorage, spread recalculated
-  immediately. Offline shows a hint and makes zero requests.
-- Phase 2 (commit `1d28854`): `pushSummary` includes
-  `contractBlueprintDrops` so mfd can remind on contract accept when an
-  unobtained blueprint drops; detail stays in this dashboard's blueprint
-  table.
+- Phase 1: contract measured hourly-rate ranking detail table
+  (completions / average duration / tagged income / spread / total /
+  rate) reading `contractStats` from `/api/state`. Untagged income is
+  spread by completion count; each row can be flagged excluded
+  ("do not count", localStorage `wolfsc:contract-excluded`), spread
+  recalculated immediately. Offline shows a hint, zero requests.
+- Phase 2a: `pushSummary` includes `contractBlueprintDrops` so mfd can
+  remind on contract accept when an unobtained blueprint drops; detail
+  stays in this dashboard's blueprint table.
+- Phase 2b (playstyle detail): `state.playstyleStats.windows`
+  (`all`/`d30`/`d7`, each `{contractStats, categories}`; category in
+  cargo|salvage|mining|bounty|investigation|other). Window switch
+  buttons drive both the playstyle table (playstyle / completions /
+  total income / estimated duration / measured rate, rate desc, null
+  shows `--`) and the contract ranking. Contract rows have a category
+  select defaulting to the mfd category; overrides persist in
+  localStorage `wolfsc:contract-category` (selecting the mfd default
+  removes the override). The playstyle table is recomputed from contract
+  rows, so category overrides and exclusions (excluded contracts do not
+  count; untagged income re-spreads over the rest by completions) are
+  reflected immediately. Old mfd without `playstyleStats` falls back to
+  `state.contractStats` as the `all` window only.
+- Phase 3 (black box detail): event list (time / trigger / title / ship /
+  sample count) from `GET /api/blackbox`, fetched only after a
+  successful poll and throttled by the `state.blackbox` {count, latest}
+  summary (unchanged summary = no refetch; no summary = at most every
+  60s; list re-render skipped when unchanged so selection is preserved).
+  Clicking a row fetches `GET /api/blackbox/<id>` once and caches it;
+  canvas timeline draws speed / radar altitude / vertical speed / G as
+  individually normalized lines with legend ranges, dashed event marker
+  lines, and a solid trigger-time marker when `triggeredAt` shares the
+  samples' `t` basis. Offline/empty shows a hint and makes no requests.
 
 ### Verification done
 
-- `node --check` on bridge/panel/app scripts; jsdom + mock bridge:
-  panel display, summary push, ranking exclusion recalculation,
-  offline zero requests and zero console errors; repeated ready events
-  fetch once; cleared event stops polling.
-- Not verified: real-browser Private Network Access after merge/deploy,
-  real mfd tab injection end-to-end. Revert path if merged: PR Revert
-  button.
+- `node --check` on bridge/panel scripts; jsdom + mock bridge one-off
+  script (kept outside the repo): offline zero requests and zero console
+  errors (including window switching), window switch syncing both
+  tables, category override persistence/revert and playstyle
+  recalculation, exclusion re-spread reflected in both tables, black
+  box list/select/canvas draw/event+trigger markers, record caching,
+  re-poll throttling with selection and DOM preserved, cleared event
+  stops requests, XSS name rendered as text; real bridge: configure
+  fires ready once, token sessionStorage-only, black box endpoints and
+  id encoding, unconfigured calls reject without fetching.
+- Not verified: real mfd bridge end-to-end (playstyleStats/blackbox
+  payloads are per the agreed contract, mfd side landing separately),
+  real-browser Private Network Access from the deployed Pages origin to
+  loopback, canvas rendering in a real browser (jsdom used a ctx stub).
