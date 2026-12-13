@@ -66,11 +66,57 @@
       </div>
     </div>
 
+    <!-- Toast Banner -->
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Summary KPI Strip -->
+    <section class="kpi-grid">
+      <div class="card kpi-card">
+        <div class="kpi-label">已取得藍圖</div>
+        <div class="kpi-value"><span id="kpi-bp-found">0</span> <span class="kpi-unit">/ <span id="kpi-bp-total">0</span></span></div>
+        <div class="kpi-sub" id="kpi-bp-pct">0% 完成度</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">追蹤物品（有效組數）</div>
+        <div class="kpi-value"><span id="kpi-items-count">0</span> <span class="kpi-unit">組</span></div>
+        <div class="kpi-sub" id="kpi-items-locs">分佈於 0 個地點</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">總遊玩時數</div>
+        <div class="kpi-value"><span id="kpi-play-hours">0</span> <span class="kpi-unit">小時</span></div>
+        <div class="kpi-sub" id="kpi-play-sessions">共 0 場次</div>
+      </div>
+      <div class="card kpi-card">
+        <div class="kpi-label">平均 / 最長單次</div>
+        <div class="kpi-value"><span id="kpi-play-avg">0</span> <span class="kpi-unit">分鐘</span></div>
+        <div class="kpi-sub" id="kpi-play-longest">最長 0 分鐘</div>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="blueprints">藍圖總覽 <span id="tab-badge-bp" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="items">物品與位置 <span id="tab-badge-items" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="contracts">任務與合約 <span id="tab-badge-contracts" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="career">生涯統計</button>
+      <button class="tab-btn" data-tab="wolf-mfd">Wolf MFD</button>
+    </nav>
+
+    <!-- TAB: WOLF MFD -->
+    <section id="tab-wolf-mfd" class="tab-panel">
     <!-- Wolf MFD Bridge Status -->
     <div id="wolf-mfd-bridge" class="connect-banner" style="margin-top:8px;">
       <div class="connect-banner-text">
         <strong id="wolf-mfd-status">Wolf MFD 未連線</strong>
         <p id="wolf-mfd-detail"></p>
+        <p class="note">在 Wolf MFD「網站」分頁開啟橋接，複製 API 位址與 token 貼到下方連線。Token 只存於本分頁 sessionStorage，關閉分頁即消失。</p>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          <input id="wolf-mfd-api" class="text-input" type="url" value="http://127.0.0.1:2943" aria-label="Wolf MFD API 位址" style="min-width:210px;" />
+          <input id="wolf-mfd-token" class="text-input" type="password" placeholder="Token" autocomplete="off" aria-label="Wolf MFD token" style="min-width:180px;" />
+          <button type="button" id="wolf-mfd-connect" class="btn btn-sm btn-primary">連線</button>
+          <button type="button" id="wolf-mfd-disconnect" class="btn btn-sm btn-secondary">中斷</button>
+        </div>
+        <p id="wolf-mfd-connect-hint" class="note"></p>
       </div>
     </div>
 
@@ -128,40 +174,7 @@
       <ul id="wolf-mfd-blackbox-events" class="note" style="margin:4px 0;padding-left:18px;"></ul>
     </section>
 
-    <!-- Toast Banner -->
-    <div id="toast" class="toast hidden"></div>
-
-    <!-- Summary KPI Strip -->
-    <section class="kpi-grid">
-      <div class="card kpi-card">
-        <div class="kpi-label">已取得藍圖</div>
-        <div class="kpi-value"><span id="kpi-bp-found">0</span> <span class="kpi-unit">/ <span id="kpi-bp-total">0</span></span></div>
-        <div class="kpi-sub" id="kpi-bp-pct">0% 完成度</div>
-      </div>
-      <div class="card kpi-card">
-        <div class="kpi-label">追蹤物品（有效組數）</div>
-        <div class="kpi-value"><span id="kpi-items-count">0</span> <span class="kpi-unit">組</span></div>
-        <div class="kpi-sub" id="kpi-items-locs">分佈於 0 個地點</div>
-      </div>
-      <div class="card kpi-card">
-        <div class="kpi-label">總遊玩時數</div>
-        <div class="kpi-value"><span id="kpi-play-hours">0</span> <span class="kpi-unit">小時</span></div>
-        <div class="kpi-sub" id="kpi-play-sessions">共 0 場次</div>
-      </div>
-      <div class="card kpi-card">
-        <div class="kpi-label">平均 / 最長單次</div>
-        <div class="kpi-value"><span id="kpi-play-avg">0</span> <span class="kpi-unit">分鐘</span></div>
-        <div class="kpi-sub" id="kpi-play-longest">最長 0 分鐘</div>
-      </div>
     </section>
-
-    <!-- Navigation Tabs -->
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="blueprints">藍圖總覽 <span id="tab-badge-bp" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="items">物品與位置 <span id="tab-badge-items" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="contracts">任務與合約 <span id="tab-badge-contracts" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="career">生涯統計</button>
-    </nav>
 
     <!-- TAB 1: BLUEPRINTS -->
     <section id="tab-blueprints" class="tab-panel active">
