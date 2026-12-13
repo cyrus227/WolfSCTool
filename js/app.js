@@ -937,6 +937,19 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   });
 });
 
+// 近期合約紀錄摺疊：預設展開，點擊標題列（或摺疊/展開按鈕）切換。
+let contractsHistoryExpanded = true;
+$("contracts-history-header")?.addEventListener("click", () => {
+  contractsHistoryExpanded = !contractsHistoryExpanded;
+  $("contracts-history-body")?.classList.toggle("hidden", !contractsHistoryExpanded);
+  $("contracts-history-card")?.classList.toggle("is-collapsed", !contractsHistoryExpanded);
+  const toggle = $("contracts-history-toggle");
+  if (toggle) {
+    toggle.textContent = contractsHistoryExpanded ? "摺疊" : "展開";
+    toggle.setAttribute("aria-expanded", contractsHistoryExpanded ? "true" : "false");
+  }
+});
+
 $("global-search").addEventListener("input", (e) => {
   globalSearch = e.target.value;
   bpVisibleLimit = 200;
