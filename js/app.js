@@ -738,11 +738,12 @@ function renderContracts() {
               : (rw.matched ? `<span class="meta-sub" style="margin:0;">scmdb 精準值</span>` : `<span class="meta-sub" style="margin:0;">未匹配（可自訂）</span>`));
         const valAttr = rw.isCustom ? String(rw.unit) : "";
         const phAttr = rw.avg > 0 ? String(rw.avg) : "輸入 aUEC";
-        const enSub = rw.enTitle && rw.enTitle.toLowerCase() !== c.title.toLowerCase()
-          ? `<div class="meta-sub" style="margin:2px 0 0;">${escapeHtml(rw.enTitle)}</div>`
-          : "";
+        // 排行榜顯示原始（英文 canonical）合約名，翻譯名只在 hover tooltip 顯示。
+        const originalTitle = rw.enTitle || c.title;
+        const translatedTitle = rw.enTitle && c.title.toLowerCase() !== rw.enTitle.toLowerCase() ? c.title : "";
+        const titleAttr = translatedTitle ? ` title="${escapeHtml(translatedTitle)}"` : "";
         return `<tr>
-          <td><strong>${escapeHtml(c.title)}</strong>${enSub}</td>
+          <td${titleAttr}><strong>${escapeHtml(originalTitle)}</strong></td>
           <td class="mono">${c.accepted}</td>
           <td class="mono" style="color:#86efac;">${c.completed}</td>
           <td class="mono" style="color:var(--text-muted);">${c.failed}</td>
@@ -937,8 +938,8 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
   });
 });
 
-// 近期合約紀錄摺疊：預設展開，點擊標題列（或摺疊/展開按鈕）切換。
-let contractsHistoryExpanded = true;
+// 近期合約紀錄摺疊：預設摺疊，點擊標題列（或摺疊/展開按鈕）切換。
+let contractsHistoryExpanded = false;
 $("contracts-history-header")?.addEventListener("click", () => {
   contractsHistoryExpanded = !contractsHistoryExpanded;
   $("contracts-history-body")?.classList.toggle("hidden", !contractsHistoryExpanded);

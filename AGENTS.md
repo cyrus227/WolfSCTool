@@ -274,7 +274,8 @@ web = detail, mfd = summary — avoid showing the same information in both.
   (`<EM4>[300 Rep] [BP]*</EM4>:`) matching via enTitle and via title,
   case/whitespace/fullwidth-colon normalization, unmatched fallback
   tag-stripped, XSS name as text, contract-history collapse default
-  expanded + header/button/title toggle without double-fire
+  collapsed; top-contracts leaderboard shows original (English
+  canonical) name with translated name only as hover tooltip + header/button/title toggle without double-fire
   (18 checks); real bridge: configure
   fires ready once, token sessionStorage-only, black box endpoints and
   id encoding, unconfigured calls reject without fetching.
