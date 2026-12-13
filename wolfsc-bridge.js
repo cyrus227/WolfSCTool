@@ -1,7 +1,7 @@
 /*
  * wolfsc-bridge.js — WolfSCTool 網站端整合片段
  *
- * 用途：讓 https://cyrus227.github.io/WolfSCTool/ 與本機 Wolf MFD 雙向共享資料。
+ * 用途：讓使用者網站與本機 Wolf MFD 雙向共享資料。
  * 安裝：把本檔複製進網站 repo，在 index.html 以 <script src="wolfsc-bridge.js"></script>
  *       載入（在網站主程式之前或之後皆可）。之後網站程式可呼叫：
  *

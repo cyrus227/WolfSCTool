@@ -30,8 +30,8 @@ This repository is a **100% static, zero-build GitHub Pages web application** (H
   - **Contract Rewards (Log Dashboard)**: **SCMDB** (`https://scmdb.net/data/game-versions.json` → latest `-live.` merged JSON, compiled into `catalogs/contracts_rewards_catalog.json` with a committed baseline in case Cloudflare blocks Actions runner IPs).
   - **Item & Blueprint External Links**: **Cornerstone Universal Item Finder** (`https://finder.cstone.space/Search/<UUID>`, official `ico.png` icon) and **Loot Verse** (`https://loot-verse.com/#item-<className>`, official inline SVG icon + daily datamined `lootPools` synced in `scripts/build-catalogs.mjs` for non-shop component drop pools).
 - **Repository & Live Site**:
-  - GitHub Repo: `https://github.com/cyrus227/WolfSCTool`
-  - Live GitHub Pages: `https://cyrus227.github.io/WolfSCTool/`
+  - GitHub Repo / Live GitHub Pages: addresses are not stored in files
+    (privacy rule); derive from the runtime Pages URL when needed.
 
 ---
 
@@ -167,7 +167,9 @@ web = detail, mfd = summary — avoid showing the same information in both.
   Token lives in sessionStorage only, never localStorage. No postMessage
   `*` fallback. Unconfigured API calls reject (never throw sync, never fetch).
 - mfd bridge API: loopback `127.0.0.1:2943`, off by default, CORS locked
-  to `https://cyrus227.github.io`, token required on every endpoint.
+  to the origin of the website URL the user entered in mfd local settings
+  (no address hard-coded in files; unset = no browser origin allowed),
+  token required on every endpoint.
   `GET /api/state`, `GET /api/sessions`, `GET /api/blackbox`,
   `GET /api/blackbox/<id>`, `POST /api/import`.
 - Bridge status/connect form and the black box live in the dedicated
@@ -283,3 +285,8 @@ web = detail, mfd = summary — avoid showing the same information in both.
   payloads are per the agreed contract, mfd side landing separately),
   real-browser Private Network Access from the deployed Pages origin to
   loopback, canvas rendering in a real browser (jsdom used a ctx stub).
+
+- Privacy rule (2026-12-14): no personal data or functional addresses in
+  any file. The GitHub repo link in `index.html`/`loadout.html` is derived
+  at runtime from the Pages hostname/path (`a[data-repo-link]` inline
+  script; hidden off Pages). Docs refer to repo/site generically.

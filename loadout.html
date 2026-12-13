@@ -4,8 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>WolfSCTool — Star Citizen 艦船配裝與規則引擎</title>
-  <link rel="icon" type="image/png" href="https://github.com/cyrus227.png?size=64" />
-  <link rel="apple-touch-icon" href="https://github.com/cyrus227.png?size=180" />
+  <link rel="icon" type="image/png" href="https://github.com/使用者.png?size=64" />
+  <link rel="apple-touch-icon" href="https://github.com/使用者.png?size=180" />
   <link rel="stylesheet" href="./styles.css" />
   <link rel="stylesheet" href="./loadout.css" />
 </head>
@@ -17,7 +17,7 @@
         <div class="topbar-left">
           <div class="brand-row">
             <h1 class="brand-title">
-              <img class="brand-avatar" src="https://github.com/cyrus227.png?size=64" alt="cyrus227" />
+              <img class="brand-avatar" src="https://github.com/使用者.png?size=64" alt="使用者" />
               WolfSCTool
             </h1>
             <span id="lo-patch-pill" class="pill pill-indigo">載入資料中...</span>
@@ -211,7 +211,7 @@
     <footer class="site-footer">
       <div class="footer-row">
         <span><strong>WolfSCTool</strong> · 網站最後更新時間：<span id="site-last-updated" class="mono">--</span></span>
-        <a href="https://github.com/cyrus227/WolfSCTool" target="_blank" rel="noopener noreferrer">GitHub 專案原始碼 ↗</a>
+        <a data-repo-link href="#" target="_blank" rel="noopener noreferrer">GitHub 專案原始碼 ↗</a>
       </div>
       <div class="footer-sources">
         <span>資料來源：</span>
@@ -532,5 +532,17 @@
   </div>
 
   <script type="module" src="./js/loadout-app.js"></script>
+  <script>
+    // Repo link derived at runtime from the Pages URL; no address is
+    // hard-coded. Off Pages (local file/dev) the link stays hidden.
+    (function () {
+      var a = document.querySelector('a[data-repo-link]');
+      if (!a) return;
+      var m = location.hostname.match(/^([^.]+)\.github\.io$/);
+      var repo = location.pathname.split('/').filter(Boolean)[0];
+      if (m && repo) a.href = 'https://github.com/' + m[1] + '/' + repo;
+      else a.style.display = 'none';
+    })();
+  </script>
 </body>
 </html>

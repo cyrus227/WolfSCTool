@@ -1,6 +1,6 @@
 # WolfSCTool — Star Citizen Log 儀表板 & 艦船配裝規則引擎
 
-**線上使用**：https://cyrus227.github.io/WolfSCTool/
+**線上使用**：GitHub Pages（位址不寫入檔案）
 
 100% 純靜態、免建置的 GitHub Pages 網頁應用程式，整合兩大 Star Citizen 實用工具。所有個人 `Game.log`、配裝規則、購物車與存檔皆僅儲存於使用者本機瀏覽器（**IndexedDB** / **localStorage**），完全不上傳至任何伺服器。
 

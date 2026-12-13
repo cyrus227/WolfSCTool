@@ -13,7 +13,7 @@ function cleanName(raw) {
 async function fetchJson(url, extraHeaders = {}) {
   const res = await fetch(url, {
     headers: {
-      "User-Agent": "Mozilla/5.0 (compatible; WolfSCTool/1.0; +https://github.com/cyrus227/WolfSCTool)",
+      "User-Agent": "Mozilla/5.0 (compatible; WolfSCTool/1.0)",
       "Accept": "application/json, text/plain, */*",
       ...extraHeaders
     }
