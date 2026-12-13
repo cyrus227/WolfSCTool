@@ -1,12 +1,18 @@
 /*
- * wolf-mfd-panel.js — Wolf MFD 橋接狀態小區塊
+ * wolf-mfd-panel.js — Wolf MFD 橋接明細區塊（web = 明細，mfd = 摘要）
  *
  * 行為（橋接不存在時完全靜默，不影響網站原功能）：
- * - 未設定橋接（無 MFD 注入、無 sessionStorage configure）：只顯示「未連線」一行提示，不發請求、不報錯。
- * - 已設定：每 15 秒 GET /api/state，顯示 region/shard、session 時薪、aUEC 餘額；
- *   失敗時顯示未連線並退避重試（最長 60 秒），不刷 console error。
+ * - 未設定橋接（無 sessionStorage configure）：只顯示「未連線」提示，不發請求、不報錯。
+ *   本網站不嵌入 Wolf MFD；使用者於本頁 configure 一次後（wolfsc-bridge-ready）開始輪詢。
+ * - 已設定：每 15 秒 GET /api/state，顯示 region/shard、session 時薪、aUEC 餘額，
+ *   並渲染玩法時薪表（全部/30天/7天窗）與合約實測時薪排行（含分類調整與「不計」排除，
+ *   兩者皆存 localStorage 並即時重算玩法表）。失敗時顯示未連線並退避重試（最長 60 秒），
+ *   不刷 console error。
+ * - 黑盒子：連線成功後才抓清單（依 state.blackbox 摘要變化節流，不隨每次 poll 重抓）；
+ *   點選才抓紀錄本體並快取，poll 不重繪打斷選取。未連線/無資料只顯示提示、不發請求。
  * - 收到 app.js 的 wolfsc:summary 事件（資料更新）且橋接已連線時，
  *   以 pushSummary 回傳藍圖/追蹤物品/合約摘要給 Wolf MFD（內容變更才送）。
+ * - 所有外部字串（合約名、船名、標題等）一律 textContent 渲染，防 XSS。
  */
 (function () {
   'use strict';
@@ -26,10 +32,41 @@
   function fmt(n) {
     return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('en-US');
   }
+  function fmtDuration(ms) {
+    if (ms === null || ms === undefined || isNaN(ms)) return '--';
+    var min = Math.round(ms / 60000);
+    return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm';
+  }
+  function clearChildren(node) {
+    if (node) while (node.firstChild) node.removeChild(node.firstChild);
+  }
+  function td(text) {
+    var cell = document.createElement('td');
+    cell.textContent = text; // textContent 防 XSS
+    return cell;
+  }
+
+  // ---- 分類與排除（本機保存） ----
+  var CATEGORIES = [
+    { key: 'cargo', label: '貨運' },
+    { key: 'salvage', label: '打撈' },
+    { key: 'mining', label: '採礦' },
+    { key: 'bounty', label: '賞金' },
+    { key: 'investigation', label: '調查' },
+    { key: 'other', label: '其他' }
+  ];
+  function categoryLabel(key) {
+    for (var i = 0; i < CATEGORIES.length; i++) {
+      if (CATEGORIES[i].key === key) return CATEGORIES[i].label;
+    }
+    return '其他';
+  }
+  function validCategory(key) {
+    return CATEGORIES.some(function (c) { return c.key === key; }) ? key : 'other';
+  }
 
   var EXCLUDED_KEY = 'wolfsc:contract-excluded';
-  var lastContractStats = null;
-
+  var CATEGORY_KEY = 'wolfsc:contract-category';
   function loadExcluded() {
     try {
       var raw = JSON.parse(localStorage.getItem(EXCLUDED_KEY) || '[]');
@@ -39,59 +76,169 @@
   function saveExcluded(list) {
     try { localStorage.setItem(EXCLUDED_KEY, JSON.stringify(list)); } catch (e) {}
   }
-
-  function fmtDuration(ms) {
-    if (ms === null || ms === undefined || isNaN(ms)) return '--';
-    var min = Math.round(ms / 60000);
-    return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm';
+  function loadCategoryOverrides() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(CATEGORY_KEY) || '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      var out = {};
+      Object.keys(raw).forEach(function (name) {
+        if (typeof raw[name] === 'string' && validCategory(raw[name]) === raw[name]) out[name] = raw[name];
+      });
+      return out;
+    } catch (e) { return {}; }
+  }
+  function saveCategoryOverrides(map) {
+    try { localStorage.setItem(CATEGORY_KEY, JSON.stringify(map)); } catch (e) {}
   }
 
-  // 合約實測時薪排行明細（mfd 只顯示最高一行摘要，避免重複）。
-  // 排除標記存 localStorage；排除後未標記收入在其餘合約間依完成次數重新平攤。
-  function renderContracts(stats) {
-    lastContractStats = stats || null;
-    var body = document.getElementById('wolf-mfd-contracts-body');
-    var hint = document.getElementById('wolf-mfd-contracts-hint');
-    if (!body) return;
-    while (body.firstChild) body.removeChild(body.firstChild);
+  // ---- 玩法/合約統計（時間窗） ----
+  var WINDOWS = ['all', 'd30', 'd7'];
+  var currentWindow = 'all';
+  var lastWindows = null; // { all:{contractStats,categories}, d30:{...}, d7:{...} }
+  var lastStatsSig = '';
+
+  function windowData() {
+    if (!lastWindows) return null;
+    return lastWindows[currentWindow] || null; // 缺窗顯示無資料，不拿其他窗冒充
+  }
+
+  // 與既有排行一致：未標記收入在其餘（未排除）合約間依完成次數重新平攤。
+  function computeRows(stats) {
     var contracts = (stats && Array.isArray(stats.contracts)) ? stats.contracts : [];
-    if (!contracts.length) {
-      if (hint) hint.textContent = connected
-        ? '尚無合約實測資料（完成合約並入帳後顯示）。'
-        : 'Wolf MFD 未連線，連線後顯示實測排行。';
-      return;
-    }
-    if (hint) hint.textContent = '';
     var excluded = loadExcluded();
-    var untagged = (stats.totals && stats.totals.untaggedIncomeAuec) || 0;
+    var overrides = loadCategoryOverrides();
+    var untagged = (stats && stats.totals && stats.totals.untaggedIncomeAuec) || 0;
     var includedCompletions = contracts.reduce(function (sum, c) {
       return sum + (excluded.indexOf(c.name) >= 0 ? 0 : (c.completions || 0));
     }, 0);
-    var rows = contracts.map(function (c) {
+    return contracts.map(function (c) {
       var isExcluded = excluded.indexOf(c.name) >= 0;
       var allocated = (!isExcluded && includedCompletions > 0)
         ? untagged * ((c.completions || 0) / includedCompletions) : 0;
       var total = (c.taggedIncomeAuec || 0) + allocated;
       var perHour = (!isExcluded && c.estimatedTotalDurationMs > 0)
         ? total / (c.estimatedTotalDurationMs / 3600000) : null;
-      return { c: c, isExcluded: isExcluded, allocated: allocated, total: total, perHour: perHour };
+      return {
+        c: c,
+        isExcluded: isExcluded,
+        allocated: allocated,
+        total: total,
+        perHour: perHour,
+        category: overrides[c.name] || validCategory(c.category)
+      };
     }).sort(function (a, b) {
       return ((b.perHour === null ? -1 : b.perHour) - (a.perHour === null ? -1 : a.perHour));
     });
+  }
+
+  // 玩法表由合約列重算（反映分類覆寫與排除），不直接用 mfd categories 數字。
+  function renderPlaystyles(rows, mfdCategories) {
+    var body = document.getElementById('wolf-mfd-playstyles-body');
+    var hint = document.getElementById('wolf-mfd-playstyles-hint');
+    if (!body) return;
+    clearChildren(body);
+    if (!rows.length) {
+      if (hint) hint.textContent = connected
+        ? '尚無合約實測資料（完成合約並入帳後顯示）。'
+        : 'Wolf MFD 未連線，連線後顯示玩法時薪。';
+      return;
+    }
+    if (hint) hint.textContent = '';
+    var groups = {};
+    (Array.isArray(mfdCategories) ? mfdCategories : []).forEach(function (cat) {
+      if (cat && typeof cat.category === 'string') {
+        var key = validCategory(cat.category);
+        if (!groups[key]) {
+          groups[key] = {
+            category: key,
+            label: (typeof cat.labelZh === 'string' && cat.labelZh) ? cat.labelZh : categoryLabel(key),
+            completions: 0, totalIncomeAuec: 0, estimatedTotalDurationMs: 0
+          };
+        }
+      }
+    });
+    rows.forEach(function (r) {
+      if (!groups[r.category]) {
+        groups[r.category] = {
+          category: r.category, label: categoryLabel(r.category),
+          completions: 0, totalIncomeAuec: 0, estimatedTotalDurationMs: 0
+        };
+      }
+      if (r.isExcluded) return; // 排除合約不計入玩法表
+      var g = groups[r.category];
+      g.completions += r.c.completions || 0;
+      g.totalIncomeAuec += r.total;
+      g.estimatedTotalDurationMs += r.c.estimatedTotalDurationMs || 0;
+    });
+    var list = Object.keys(groups).map(function (key) {
+      var g = groups[key];
+      g.perHour = g.estimatedTotalDurationMs > 0
+        ? g.totalIncomeAuec / (g.estimatedTotalDurationMs / 3600000) : null;
+      return g;
+    }).sort(function (a, b) {
+      var pa = a.perHour === null ? -1 : a.perHour;
+      var pb = b.perHour === null ? -1 : b.perHour;
+      return pb !== pa ? pb - pa : b.totalIncomeAuec - a.totalIncomeAuec;
+    });
+    list.forEach(function (g) {
+      var tr = document.createElement('tr');
+      tr.appendChild(td(g.label));
+      tr.appendChild(td(String(g.completions || 0)));
+      tr.appendChild(td(fmt(Math.round(g.totalIncomeAuec))));
+      tr.appendChild(td(g.estimatedTotalDurationMs > 0 ? fmtDuration(g.estimatedTotalDurationMs) : '--'));
+      tr.appendChild(td(g.perHour === null ? '--' : fmt(Math.round(g.perHour)) + ' aUEC/hr'));
+      body.appendChild(tr);
+    });
+  }
+
+  function renderContracts(rows) {
+    var body = document.getElementById('wolf-mfd-contracts-body');
+    var hint = document.getElementById('wolf-mfd-contracts-hint');
+    if (!body) return;
+    clearChildren(body);
+    if (!rows.length) {
+      if (hint) hint.textContent = connected
+        ? '尚無合約實測資料（完成合約並入帳後顯示）。'
+        : 'Wolf MFD 未連線，連線後顯示實測排行。';
+      return;
+    }
+    if (hint) hint.textContent = '';
     rows.forEach(function (r) {
       var tr = document.createElement('tr');
       if (r.isExcluded) tr.style.opacity = '0.45';
-      var cells = [
-        r.c.name, String(r.c.completions || 0), fmtDuration(r.c.avgDurationMs),
+      tr.appendChild(td(r.c.name));
+      var tdCat = document.createElement('td');
+      var select = document.createElement('select');
+      select.className = 'select-input';
+      select.setAttribute('aria-label', '分類 ' + r.c.name);
+      CATEGORIES.forEach(function (cat) {
+        var opt = document.createElement('option');
+        opt.value = cat.key;
+        opt.textContent = cat.label;
+        select.appendChild(opt);
+      });
+      select.value = r.category;
+      select.addEventListener('change', function () {
+        var map = loadCategoryOverrides();
+        if (select.value === validCategory(r.c.category)) {
+          delete map[r.c.name]; // 改回 mfd 預設分類：移除覆寫，跟隨 mfd
+        } else {
+          map[r.c.name] = select.value;
+        }
+        saveCategoryOverrides(map);
+        // 只重算玩法表，避免重繪合約表打斷 select 操作。
+        var data = windowData();
+        renderPlaystyles(computeRows(data && data.contractStats), data && data.categories);
+        lastStatsSig = statsSignature();
+      });
+      tdCat.appendChild(select);
+      tr.appendChild(tdCat);
+      [
+        String(r.c.completions || 0), fmtDuration(r.c.avgDurationMs),
         fmt(r.c.taggedIncomeAuec), fmt(Math.round(r.allocated)),
         fmt(Math.round(r.total)),
         r.perHour === null ? '--' : fmt(Math.round(r.perHour)) + ' aUEC/hr'
-      ];
-      cells.forEach(function (text) {
-        var td = document.createElement('td');
-        td.textContent = text; // textContent 防 XSS
-        tr.appendChild(td);
-      });
+      ].forEach(function (text) { tr.appendChild(td(text)); });
       var tdCheck = document.createElement('td');
       var checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
@@ -105,7 +252,7 @@
           list = list.filter(function (n) { return n !== r.c.name; });
         }
         saveExcluded(list);
-        renderContracts(lastContractStats); // 立即重算平攤與排行
+        renderStats(true); // 立即重算平攤、排行與玩法表
       });
       tdCheck.appendChild(checkbox);
       tr.appendChild(tdCheck);
@@ -113,11 +260,324 @@
     });
   }
 
+  function statsSignature() {
+    try {
+      return JSON.stringify({
+        w: currentWindow, data: windowData(),
+        excluded: loadExcluded(), categories: loadCategoryOverrides(), connected: connected
+      });
+    } catch (e) { return String(Date.now()); }
+  }
+
+  function renderStats(force) {
+    var sig = statsSignature();
+    if (!force && sig === lastStatsSig) return; // poll 無變化不重繪，不打斷 select/勾選
+    lastStatsSig = sig;
+    var data = windowData();
+    var rows = computeRows(data && data.contractStats);
+    renderPlaystyles(rows, data && data.categories);
+    renderContracts(rows);
+  }
+
+  function updateWindowButtons() {
+    var buttons = document.querySelectorAll('.wolf-mfd-window-btn');
+    Array.prototype.forEach.call(buttons, function (btn) {
+      var active = btn.getAttribute('data-window') === currentWindow;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+      btn.classList.toggle('btn-primary', active);
+      btn.classList.toggle('btn-secondary', !active);
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.wolf-mfd-window-btn'), function (btn) {
+    btn.addEventListener('click', function () {
+      var w = btn.getAttribute('data-window');
+      if (WINDOWS.indexOf(w) < 0 || w === currentWindow) return;
+      currentWindow = w;
+      updateWindowButtons();
+      renderStats(true); // 窗切換同步合約表與玩法表（離線時只切換提示，不發請求）
+    });
+  });
+  updateWindowButtons();
+
+  // ---- 黑盒子 ----
+  var blackboxList = [];
+  var blackboxListSig = '';
+  var blackboxSummarySig = null; // 上次已抓清單對應的 state.blackbox 摘要
+  var blackboxFetchInFlight = false;
+  var blackboxLastFetchAt = 0;
+  var selectedBlackboxId = null;
+  var blackboxRecordCache = {};
+
+  function fmtTime(v) {
+    if (v === null || v === undefined || v === '') return '--';
+    var d = new Date(v);
+    if (isNaN(d.getTime())) return String(v);
+    return d.toLocaleString('zh-TW', { hour12: false });
+  }
+
+  function setBlackboxHint(text) {
+    var hint = document.getElementById('wolf-mfd-blackbox-hint');
+    if (hint) hint.textContent = text;
+  }
+
+  function clearBlackboxDetail() {
+    var title = document.getElementById('wolf-mfd-blackbox-detail-title');
+    var legend = document.getElementById('wolf-mfd-blackbox-legend');
+    var events = document.getElementById('wolf-mfd-blackbox-events');
+    var canvas = document.getElementById('wolf-mfd-blackbox-canvas');
+    if (title) title.textContent = '';
+    if (legend) legend.textContent = '';
+    clearChildren(events);
+    if (canvas) canvas.style.display = 'none';
+  }
+
+  function resetBlackbox(hintText) {
+    blackboxList = [];
+    blackboxListSig = '';
+    blackboxSummarySig = null;
+    selectedBlackboxId = null;
+    blackboxRecordCache = {};
+    clearChildren(document.getElementById('wolf-mfd-blackbox-body'));
+    clearBlackboxDetail();
+    setBlackboxHint(hintText);
+  }
+
+  function renderBlackboxList() {
+    var body = document.getElementById('wolf-mfd-blackbox-body');
+    if (!body) return;
+    var sig = JSON.stringify(blackboxList.map(function (r) {
+      return [r.id, r.triggeredAt, r.trigger, r.title, r.shipName, r.sampleCount, selectedBlackboxId];
+    }));
+    if (sig === blackboxListSig) return; // 清單無變化不重繪，不打斷選取
+    blackboxListSig = sig;
+    clearChildren(body);
+    if (!blackboxList.length) {
+      setBlackboxHint(connected ? '尚無黑盒子事件。' : 'Wolf MFD 未連線，連線後顯示黑盒子事件。');
+      return;
+    }
+    setBlackboxHint('');
+    blackboxList.forEach(function (r) {
+      var tr = document.createElement('tr');
+      if (r.id === selectedBlackboxId) tr.style.background = 'rgba(255,255,255,0.06)';
+      tr.appendChild(td(fmtTime(r.triggeredAt)));
+      tr.appendChild(td(r.trigger || '--'));
+      tr.appendChild(td(r.title || '--'));
+      tr.appendChild(td(r.shipName || '--'));
+      tr.appendChild(td(r.sampleCount === null || r.sampleCount === undefined ? '--' : String(r.sampleCount)));
+      var tdBtn = document.createElement('td');
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn btn-sm btn-secondary';
+      btn.textContent = '查看';
+      btn.setAttribute('aria-label', '查看黑盒子 ' + (r.title || r.id));
+      btn.addEventListener('click', function () { selectBlackbox(r.id); });
+      tdBtn.appendChild(btn);
+      tr.appendChild(tdBtn);
+      tr.addEventListener('click', function (e) {
+        if (e.target !== btn) selectBlackbox(r.id);
+      });
+      body.appendChild(tr);
+    });
+  }
+
+  var SERIES = [
+    { key: 'speedMps', label: '速度', unit: 'm/s', color: '#4cc9f0' },
+    { key: 'radarAltitudeM', label: '雷達高度', unit: 'm', color: '#ffd166' },
+    { key: 'verticalSpeedMps', label: '垂直速度', unit: 'm/s', color: '#06d6a0' },
+    { key: 'gForce', label: 'G 力', unit: 'G', color: '#ef476f' }
+  ];
+
+  function drawBlackbox(record) {
+    var canvas = document.getElementById('wolf-mfd-blackbox-canvas');
+    var legend = document.getElementById('wolf-mfd-blackbox-legend');
+    var eventsEl = document.getElementById('wolf-mfd-blackbox-events');
+    var title = document.getElementById('wolf-mfd-blackbox-detail-title');
+    var samples = (record && Array.isArray(record.samples)) ? record.samples.slice() : [];
+    var events = (record && Array.isArray(record.events)) ? record.events : [];
+    samples.sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
+    if (title) {
+      title.textContent = record
+        ? (record.title || '黑盒子紀錄') + ' · ' + fmtTime(record.triggeredAt) +
+          (record.shipName ? ' · ' + record.shipName : '') +
+          ' · 樣本 ' + samples.length
+        : '';
+    }
+    clearChildren(eventsEl);
+    if (!samples.length) {
+      if (canvas) canvas.style.display = 'none';
+      if (legend) legend.textContent = '此紀錄無樣本資料。';
+      return;
+    }
+    var tMin = samples[0].t || 0;
+    var tMax = samples[samples.length - 1].t || 0;
+    events.forEach(function (ev) {
+      if (typeof ev.t === 'number') {
+        if (ev.t < tMin) tMin = ev.t;
+        if (ev.t > tMax) tMax = ev.t;
+      }
+    });
+    if (tMax <= tMin) tMax = tMin + 1;
+
+    // 圖例（含實際範圍，因各序列獨立正規化）
+    var ranges = {};
+    var legendParts = [];
+    SERIES.forEach(function (s) {
+      var min = null, max = null;
+      samples.forEach(function (sample) {
+        var v = sample[s.key];
+        if (typeof v === 'number' && !isNaN(v)) {
+          if (min === null || v < min) min = v;
+          if (max === null || v > max) max = v;
+        }
+      });
+      ranges[s.key] = { min: min, max: max };
+      legendParts.push(s.label + ' ' + (min === null ? '--' :
+        fmt(Math.round(min * 10) / 10) + '～' + fmt(Math.round(max * 10) / 10) + ' ' + s.unit));
+    });
+    if (legend) legend.textContent = '圖例（各自正規化）：' + legendParts.join(' · ') + ' · 白線 = 觸發時刻，虛線 = 事件';
+
+    if (eventsEl) {
+      events.forEach(function (ev) {
+        var li = document.createElement('li');
+        var offset = typeof ev.t === 'number' ? ((ev.t - tMin) / 1000).toFixed(1) + 's' : '--';
+        li.textContent = offset + ' · ' + (ev.title || ev.kind || '事件') +
+          (ev.level ? '（' + ev.level + '）' : '');
+        eventsEl.appendChild(li);
+      });
+    }
+
+    if (!canvas) return;
+    canvas.style.display = '';
+    var ctx = null;
+    try { ctx = canvas.getContext('2d'); } catch (e) { ctx = null; }
+    if (!ctx) return; // 無 canvas 支援時保留圖例/事件清單，不報錯
+    var dpr = window.devicePixelRatio || 1;
+    var width = canvas.clientWidth || 800;
+    var height = canvas.clientHeight || 260;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    if (ctx.setTransform) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    var padL = 8, padR = 8, padT = 18, padB = 22;
+    var plotW = Math.max(10, width - padL - padR);
+    var plotH = Math.max(10, height - padT - padB);
+    function x(t) { return padL + ((t - tMin) / (tMax - tMin)) * plotW; }
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(padL, padT, plotW, plotH);
+    ctx.fillStyle = 'rgba(255,255,255,0.55)';
+    ctx.font = '11px sans-serif';
+    ctx.fillText('0s', padL, height - 6);
+    var spanText = ((tMax - tMin) / 1000).toFixed(1) + 's';
+    ctx.fillText(spanText, Math.max(padL, width - padR - ctx.measureText(spanText).width), height - 6);
+
+    // 事件垂直標記線
+    events.forEach(function (ev) {
+      if (typeof ev.t !== 'number') return;
+      ctx.strokeStyle = ev.level === 'critical' ? 'rgba(239,71,111,0.8)'
+        : ev.level === 'warning' ? 'rgba(255,209,102,0.8)' : 'rgba(255,255,255,0.35)';
+      if (ctx.setLineDash) ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(x(ev.t), padT);
+      ctx.lineTo(x(ev.t), padT + plotH);
+      ctx.stroke();
+      if (ctx.setLineDash) ctx.setLineDash([]);
+    });
+    // 觸發時刻標記（triggeredAt 與 samples.t 同基準時才畫，避免相對時間誤標）
+    var triggeredAtMs = record && record.triggeredAt !== null && record.triggeredAt !== undefined
+      ? new Date(record.triggeredAt).getTime() : NaN;
+    if (!isNaN(triggeredAtMs) && triggeredAtMs >= tMin && triggeredAtMs <= tMax) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(x(triggeredAtMs), padT);
+      ctx.lineTo(x(triggeredAtMs), padT + plotH);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('觸發', Math.min(x(triggeredAtMs) + 3, width - 30), padT - 5);
+    }
+
+    SERIES.forEach(function (s) {
+      var range = ranges[s.key];
+      if (!range || range.min === null) return;
+      var span = range.max - range.min;
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      var started = false;
+      samples.forEach(function (sample) {
+        var v = sample[s.key];
+        if (typeof v !== 'number' || isNaN(v) || typeof sample.t !== 'number') {
+          started = false; // 缺值斷線，不跨缺口連線
+          return;
+        }
+        var y = span > 0
+          ? padT + plotH - ((v - range.min) / span) * plotH
+          : padT + plotH / 2;
+        if (!started) { ctx.moveTo(x(sample.t), y); started = true; }
+        else ctx.lineTo(x(sample.t), y);
+      });
+      ctx.stroke();
+      ctx.lineWidth = 1;
+    });
+  }
+
+  function selectBlackbox(id) {
+    if (!connected || id === null || id === undefined) return; // 未連線不發請求
+    selectedBlackboxId = id;
+    renderBlackboxList();
+    if (blackboxRecordCache[id]) {
+      drawBlackbox(blackboxRecordCache[id]);
+      return;
+    }
+    var title = document.getElementById('wolf-mfd-blackbox-detail-title');
+    if (title) title.textContent = '載入黑盒子紀錄中…';
+    window.WolfScBridge.getBlackBoxRecord(id).then(function (record) {
+      blackboxRecordCache[id] = record;
+      if (selectedBlackboxId === id && connected) drawBlackbox(record);
+    }).catch(function () {
+      if (selectedBlackboxId === id && connected && title) {
+        title.textContent = '黑盒子紀錄載入失敗。';
+      }
+    });
+  }
+
+  // 連線後才抓清單；以 state.blackbox 摘要變化節流，舊版 mfd 無摘要時最多每 60 秒抓一次。
+  function maybeFetchBlackbox(state) {
+    if (!connected || blackboxFetchInFlight) return;
+    if (typeof window.WolfScBridge.getBlackBox !== 'function') return;
+    var summary = state && state.blackbox;
+    var latest = summary && summary.latest;
+    var sig = summary
+      ? JSON.stringify([summary.count,
+          latest && typeof latest === 'object' ? (latest.id || latest.triggeredAt) : latest])
+      : null;
+    var now = Date.now();
+    if (sig !== null && sig === blackboxSummarySig) return;
+    // 'fetched' = 無摘要的舊版 mfd 或上次抓取失敗：60 秒內不重抓。
+    if (blackboxSummarySig === 'fetched' && now - blackboxLastFetchAt < 60000) return;
+    blackboxFetchInFlight = true;
+    blackboxLastFetchAt = now;
+    window.WolfScBridge.getBlackBox().then(function (list) {
+      blackboxSummarySig = sig === null ? 'fetched' : sig;
+      blackboxList = Array.isArray(list) ? list : [];
+      if (connected) renderBlackboxList();
+    }).catch(function () {
+      // 抓取失敗不刷 console；下次 poll 摘要仍不同會再試（60 秒節流下限）
+      blackboxSummarySig = 'fetched';
+      if (connected && !blackboxList.length) setBlackboxHint('黑盒子清單載入失敗。');
+    }).then(function () { blackboxFetchInFlight = false; });
+  }
+
   function setOffline(text) {
     connected = false;
     if (statusEl) statusEl.textContent = text;
     if (detailEl) detailEl.textContent = '';
-    renderContracts(null);
+    lastWindows = null;
+    renderStats(true);
+    resetBlackbox('Wolf MFD 未連線，連線後顯示黑盒子事件。');
   }
 
   function renderState(state) {
@@ -133,7 +593,17 @@
         ' · 時薪 ' + fmt(auec.lastFullHourPerHour) + ' aUEC/hr' +
         ' · 餘額 ' + fmt(auec.balance) + ' aUEC';
     }
-    renderContracts(state && state.contractStats);
+    var windows = state && state.playstyleStats && state.playstyleStats.windows;
+    if (windows && typeof windows === 'object') {
+      lastWindows = windows;
+    } else if (state && state.contractStats) {
+      // 舊版 mfd 只有單一 contractStats：視為「全部」窗，其餘窗顯示無資料。
+      lastWindows = { all: { contractStats: state.contractStats, categories: [] } };
+    } else {
+      lastWindows = null;
+    }
+    renderStats(false);
+    maybeFetchBlackbox(state);
   }
 
   function pushPending() {
@@ -155,8 +625,8 @@
   function poll() {
     if (inFlight) return; // in-flight guard：ready 事件連發不重疊請求
     if (!window.WolfScBridge.isConfigured()) {
-      setOffline('Wolf MFD 未連線（在 MFD 設定頁開啟橋接後，由 MFD 網站分頁開啟本頁）');
-      return; // 未設定不輪詢；注入事件到達時再啟動
+      setOffline('Wolf MFD 未連線（在 MFD 設定頁開啟橋接後，於本頁完成一次連線設定）');
+      return; // 未設定不輪詢；configure 事件到達時再啟動
     }
     stopped = false;
     inFlight = true;
@@ -184,7 +654,7 @@
     clearTimeout(timer);
     poll();
   });
-  // MFD 橋接關閉/token 重生清除 config：停輪詢、不再打舊 token。
+  // 橋接設定清除（clear()）：停輪詢、不再打舊 token。
   window.addEventListener('wolfsc-bridge-cleared', function () {
     stopped = true;
     clearTimeout(timer);

@@ -74,6 +74,26 @@
       </div>
     </div>
 
+    <!-- Wolf MFD Playstyle Measured Rate (detail; MFD shows summary only) -->
+    <section id="wolf-mfd-playstyles" class="card" style="margin-top:8px;">
+      <h2>玩法實測時薪（Wolf MFD）</h2>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
+        <button type="button" class="btn btn-sm btn-primary wolf-mfd-window-btn" data-window="all" aria-pressed="true">全部</button>
+        <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d30" aria-pressed="false">30 天</button>
+        <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d7" aria-pressed="false">7 天</button>
+      </div>
+      <p id="wolf-mfd-playstyles-hint" class="note">Wolf MFD 未連線，連線後顯示玩法時薪。</p>
+      <div class="table-wrap">
+        <table class="data-table" id="wolf-mfd-playstyles-table">
+          <thead><tr>
+            <th>玩法</th><th>完成</th><th>總收入</th><th>估計耗時</th><th>實測時薪</th>
+          </tr></thead>
+          <tbody id="wolf-mfd-playstyles-body"></tbody>
+        </table>
+      </div>
+      <p class="note">時間窗同時套用到下方合約排行；分類調整與「不計」排除會即時反映到本表。</p>
+    </section>
+
     <!-- Wolf MFD Contract Measured Rate Ranking (detail; MFD shows summary only) -->
     <section id="wolf-mfd-contracts" class="card" style="margin-top:8px;">
       <h2>合約實測時薪排行（Wolf MFD）</h2>
@@ -81,13 +101,31 @@
       <div class="table-wrap">
         <table class="data-table" id="wolf-mfd-contracts-table">
           <thead><tr>
-            <th>合約</th><th>完成</th><th>平均耗時</th><th>標記收入</th>
+            <th>合約</th><th>分類</th><th>完成</th><th>平均耗時</th><th>標記收入</th>
             <th>平攤未標記</th><th>總收入</th><th>實測時薪</th><th>不計</th>
           </tr></thead>
           <tbody id="wolf-mfd-contracts-body"></tbody>
         </table>
       </div>
-      <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤（本機保存）。</p>
+      <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤；分類可手動調整（皆本機保存）。</p>
+    </section>
+
+    <!-- Wolf MFD Black Box Replay (detail; MFD shows summary only) -->
+    <section id="wolf-mfd-blackbox" class="card" style="margin-top:8px;">
+      <h2>黑盒子回放（Wolf MFD）</h2>
+      <p id="wolf-mfd-blackbox-hint" class="note">Wolf MFD 未連線，連線後顯示黑盒子事件。</p>
+      <div class="table-wrap">
+        <table class="data-table" id="wolf-mfd-blackbox-table">
+          <thead><tr>
+            <th>時間</th><th>觸發</th><th>標題</th><th>船名</th><th>樣本數</th><th></th>
+          </tr></thead>
+          <tbody id="wolf-mfd-blackbox-body"></tbody>
+        </table>
+      </div>
+      <p id="wolf-mfd-blackbox-detail-title" class="note"></p>
+      <canvas id="wolf-mfd-blackbox-canvas" width="800" height="260" style="width:100%;height:260px;display:none;"></canvas>
+      <p id="wolf-mfd-blackbox-legend" class="note"></p>
+      <ul id="wolf-mfd-blackbox-events" class="note" style="margin:4px 0;padding-left:18px;"></ul>
     </section>
 
     <!-- Toast Banner -->
