@@ -358,6 +358,8 @@ code {
 .contracts-income-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .contracts-income-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .contract-name-sub { display: block; margin-top: 2px; font-size: 12px; color: var(--text-muted); }
+.contracts-history-header { cursor: pointer; }
+#contracts-history-card.is-collapsed .panel-header { margin-bottom: 0; }
 @media (max-width: 1200px) {
   .contracts-income-grid { grid-template-columns: 1fr; }
 }

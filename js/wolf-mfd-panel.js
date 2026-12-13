@@ -129,11 +129,25 @@
   var WINDOWS = ['all', 'd30', 'd7'];
   var currentWindow = 'all';
   // 合約原始名/英文名對照（app.js 由 topContracts/history 廣播，不經橋接送出）；
-  // mfd 名以 title 或 enTitle 任一命中，找不到就用 mfd 名。
+  // mfd 名以 title 或 enTitle 任一命中，找不到就用去標籤後的 mfd 名。
+  // mfd 名可能帶遊戲標記（如 `Ship In Distress <EM4>[300 Rep] [BP]*</EM4>:`），
+  // web title/enTitle 則已由 parser/localization 清掉標籤、[Rep]/[BP] 與尾冒號，
+  // 故對照前兩邊都套同一套清理（鏡像 cleanContractTitle/normalizeLocText），
+  // 再壓空白、去尾冒號、轉小寫。
   var contractNameMap = {};
   var contractNameSig = '';
+  function cleanContractName(name) {
+    return String(name || '')
+      .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\[[^\]]*Rep[^\]]*\]/gi, '')
+      .replace(/\[BP\]\*?/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[:：\s]+$/, '');
+  }
   function normContractName(name) {
-    return String(name || '').trim().toLowerCase();
+    return cleanContractName(name).toLowerCase();
   }
   function lookupContractName(mfdName) {
     return contractNameMap[normContractName(mfdName)] || null;
@@ -253,7 +267,9 @@
       var tdName = document.createElement('td');
       var nameInfo = lookupContractName(r.c.name);
       var strong = document.createElement('strong');
-      strong.textContent = (nameInfo && nameInfo.title) ? nameInfo.title : r.c.name;
+      strong.textContent = (nameInfo && nameInfo.title)
+        ? nameInfo.title
+        : (cleanContractName(r.c.name) || r.c.name); // 對照不到至少去標籤顯示
       tdName.appendChild(strong);
       if (nameInfo && nameInfo.enTitle &&
           normContractName(nameInfo.enTitle) !== normContractName(nameInfo.title)) {
@@ -755,14 +771,24 @@
     if (sig === contractNameSig) return; // 對照無變化不重繪，不打斷 select/勾選
     contractNameSig = sig;
     contractNameMap = {};
+    var infos = [];
     list.forEach(function (item) {
       if (!item || typeof item.title !== 'string' || !item.title) return;
       var info = {
-        title: item.title,
-        enTitle: typeof item.enTitle === 'string' ? item.enTitle : ''
+        title: cleanContractName(item.title),
+        enTitle: typeof item.enTitle === 'string' ? cleanContractName(item.enTitle) : ''
       };
-      contractNameMap[normContractName(info.title)] = info;
-      if (info.enTitle) contractNameMap[normContractName(info.enTitle)] = info;
+      if (info.title) infos.push(info);
+    });
+    // title 優先建索引，enTitle 只補空位，避免英文名蓋掉另一合約的原始名。
+    infos.forEach(function (info) {
+      var key = normContractName(info.title);
+      if (key && !contractNameMap[key]) contractNameMap[key] = info;
+    });
+    infos.forEach(function (info) {
+      if (!info.enTitle) return;
+      var key = normContractName(info.enTitle);
+      if (key && !contractNameMap[key]) contractNameMap[key] = info;
     });
     renderStats(true);
   });

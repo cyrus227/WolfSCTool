@@ -307,13 +307,15 @@
         </div>
       </div>
 
-      <div class="card panel-card">
-        <div class="panel-header">
+      <div class="card panel-card" id="contracts-history-card">
+        <div class="panel-header contracts-history-header" id="contracts-history-header" title="點擊標題列摺疊／展開">
           <div>
             <h2 class="panel-title">近期合約紀錄</h2>
             <div class="meta-sub">可使用上方搜尋框依合約名稱篩選</div>
           </div>
+          <button type="button" id="contracts-history-toggle" class="btn btn-sm btn-secondary" aria-expanded="true" aria-controls="contracts-history-body">摺疊</button>
         </div>
+        <div id="contracts-history-body">
         <div class="table-wrap">
           <table class="data-table">
             <thead>
@@ -328,6 +330,7 @@
           </table>
         </div>
         <div id="contracts-footer" class="table-footer"></div>
+        </div>
       </div>
         </div>
         <div class="contracts-income-col">

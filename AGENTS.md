@@ -152,8 +152,8 @@ sc-log-dashboard-web/
 
 ## Segment: Muse Spark
 
-Last updated: 2026-12-13. Scope: the Wolf MFD bridge. PR #1 is merged
-into `main`; do not push without the user's permission. In this project
+Last updated: 2026-12-13. Scope: the Wolf MFD bridge. PRs #1–#4 are
+merged into `main`; do not push without the user's permission. In this project
 pair, "web" is this dashboard and "mfd" is the Wolf MFD desktop app;
 web = detail, mfd = summary — avoid showing the same information in both.
 
@@ -198,7 +198,16 @@ web = detail, mfd = summary — avoid showing the same information in both.
   from `topContracts` + `history`, capped 500, never sent over the
   bridge) so the contract ranking can show the original title in bold
   with the English subtitle; the mfd name is matched against either
-  title or enTitle, falling back to the mfd name when unmatched. The panel
+  title or enTitle. Matching normalizes both sides the way
+  parser/localization clean web titles (strip `<...>`/EM tags,
+  `[…Rep…]`, `[BP]*`, collapse whitespace, drop trailing `:`/`：`,
+  lowercase), because mfd names can arrive raw (e.g.
+  `Ship In Distress <EM4>[300 Rep] [BP]*</EM4>:`) while web
+  title/enTitle are already cleaned; title keys take priority over
+  enTitle keys, and an unmatched name is displayed tag-stripped.
+  The contract-history card in the same tab is collapsible by
+  clicking its title bar (default expanded, `aria-expanded` toggle
+  button; handler in `js/app.js`). The panel
   `pushSummary`s it when connected and content changed (JSON dedupe).
   Payload: blueprint found/total, tracked items activeCount, contracts
   accepted/completed/failed, estimated income, playtime hours,
@@ -261,7 +270,12 @@ web = detail, mfd = summary — avoid showing the same information in both.
   connect auto-collapse on success with expand/disconnect retained
   and re-expand on disconnect, polling resumes in the contracts tab
   without duplicate timers, contract name bold + English subtitle via
-  title/enTitle match with mfd-name fallback; real bridge: configure
+  title/enTitle match with mfd-name fallback; EM-tagged mfd names
+  (`<EM4>[300 Rep] [BP]*</EM4>:`) matching via enTitle and via title,
+  case/whitespace/fullwidth-colon normalization, unmatched fallback
+  tag-stripped, XSS name as text, contract-history collapse default
+  expanded + header/button/title toggle without double-fire
+  (18 checks); real bridge: configure
   fires ready once, token sessionStorage-only, black box endpoints and
   id encoding, unconfigured calls reject without fetching.
 - Not verified: real mfd bridge end-to-end (playstyleStats/blackbox
