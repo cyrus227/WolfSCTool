@@ -51,7 +51,13 @@ sc-log-dashboard-web/
 │   ├── version-check.js        # Auto-detects new GitHub Pages deploys via build_info.json & shows top reload button
 │   ├── loadout-rules.js        # Customizable per-build-type Rule Engine, 7-source checklist, 4.x drop pools, localStorage + JSON export/import
 │   ├── loadout-engine.js       # Auto-builder, bidirectional compatibility engine, capacitor efficiency, Power/Cooling/EM simulator, Set-Cover router
-│   └── loadout-app.js          # loadout.html UI controller, sortable/grouped swap modal, Shopping Cart, My Loadouts, Erkul Bookmarklet, per-section rule modal
+│   ├── loadout-store.js        # Injectable-storage persistence for Last Build, My Loadouts, and Shopping Cart
+│   ├── erkul-export.js         # Pure in-process Erkul export payload builder & v5 auto-click bookmarklet generator
+│   └── loadout-app.js          # loadout.html UI controller, sortable/grouped swap modal, per-section rule modal
+├── tests/                      # Zero-dependency Node 22 (node:test) interface tests gated in deploy.yml
+│   ├── loadout-engine.test.mjs # 4.x multi-PP, multi-shield cap, cooling/IR, low-EM weapon, missile removal, Aim-Assist, shopping route tests
+│   ├── erkul-export.test.mjs   # Bookmarklet syntax (new Function), bulk grouping, missile removal export tests
+│   └── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
 ├── catalogs/                   # Generated static JSON catalogs (auto-rebuilt daily by GitHub Actions)
 │   ├── blueprints_catalog.json # Compact blueprints with outputUuid (1,620+ entries)
 │   ├── items_catalog.json      # Compact className -> {name, uuid, type, subType} (22,500+ entries)

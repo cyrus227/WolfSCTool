@@ -29,6 +29,9 @@ jobs:
         with:
           node-version: "22"
 
+      - name: Run unit tests
+        run: node --test tests/*.test.mjs
+
       - name: Build compressed blueprint & item catalogs
         run: node scripts/build-catalogs.mjs
 
