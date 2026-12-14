@@ -278,7 +278,7 @@ export function getCandidatesForSlot(category, size, itemMaps, allowedSources = 
   return [...bestByName.values()];
 }
 
-function getRackSpec(rackItem) {
+export function getRackSpec(rackItem) {
   if (!rackItem) return { count: 1, mSize: 1 };
   const m = String(rackItem.name || "").match(/MSD-(\d)(\d)(\d)/i);
   if (m) return { count: Number(m[2]), mSize: Number(m[3]) };
