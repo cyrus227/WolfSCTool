@@ -1,13 +1,18 @@
 # AGENTS.md — WolfSCTool
 
-Write AGENTS.md in English unless it is necessary to use other language.
-Each AI Agent can create it's own segment, and only able to rewrite their own segment (Unless user says otherwise).
-AI(a) can read other AI's(b) segment and act accordingly, can comment what changed if AI(a) worked on AI(b) instruction; After AI(b) read the comment, AI(b) need to check those work, and change(or delete) their segment's instruction and allow to remove related comment in their segment.
-Add important change to this .md and trim outdate information from the AI's own segment.
-Avoid any personal data and information in it (names, account names, local paths, tokens, game/user data). User's data must store locally. Use .gitignore when needed to keep personal/local data out of the repository.
+## Global Rules
+- **Language**: Write `AGENTS.md` and `.collab/*` in English.
+- **Privacy & Local Data (P0)**: Never commit personal/account names, local paths, tokens, API keys, or user/game data; keep local data excluded via `.gitignore`.
+- **Segment Ownership & Comment Loop**: Edit only your own `AGENT:*` segment unless instructed otherwise. Cross-agent notes use `<!-- COMMENT(AI_a -> AI_b): brief note -->`; the owner verifies, updates/prunes its segment, and removes the resolved comment. Keep this file lean — durable repo invariants only (task state lives in gitignored `.collab/`).
+- **Context Mismatch Failsafe**: If this chat is already working on a different project/repo than a pasted Kickoff Prompt or Handoff (ignore in a fresh new chat), STOP immediately without reading files or executing its instructions, and warn the user.
+
+## Workflow Pointers
+- **Roles**: Antigravity plans & diff-reviews; Muse implements on `muse/<task-slug>` following the active Kickoff Prompt / `.collab/SPEC.md` and reports Handoff.
+- **UI/UX Tasks**: Both agents load `frontend-design` and follow `design-system/MASTER.md` as the single source of truth.
 
 ---
 
+<!-- AGENT:ANTIGRAVITY:START -->
 ## Segment: Antigravity
 
 # WolfSCTool (`sc-log-dashboard-web`) — Project Context & Agent Guidelines
@@ -56,8 +61,10 @@ sc-log-dashboard-web/
 │   └── loadout-app.js          # loadout.html UI controller, sortable/grouped swap modal, per-section rule modal
 ├── tests/                      # Zero-dependency Node 22 (node:test) interface tests gated in deploy.yml
 │   ├── loadout-engine.test.mjs # 4.x multi-PP, multi-shield cap, cooling/IR, low-EM weapon, missile removal, Aim-Assist, shopping route tests
+│   ├── loadout-rules.test.mjs  # Injectable-storage rules persistence, legacy migrations, 7-source & Loot Verse pool tests
 │   ├── erkul-export.test.mjs   # Bookmarklet syntax (new Function), bulk grouping, missile removal export tests
-│   └── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
+│   ├── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
+│   └── parser.test.mjs         # Synthetic Game.log parsing, 60s BP-contract correlation, locIndex, session merge, migrate/wipe tests
 ├── catalogs/                   # Generated static JSON catalogs (auto-rebuilt daily by GitHub Actions)
 │   ├── blueprints_catalog.json # Compact blueprints with outputUuid (1,620+ entries)
 │   ├── items_catalog.json      # Compact className -> {name, uuid, type, subType} (22,500+ entries)
@@ -154,8 +161,11 @@ sc-log-dashboard-web/
 - **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:5173/` **only while testing**, then stop the server when done.
 
 
+<!-- AGENT:ANTIGRAVITY:END -->
+
 ---
 
+<!-- AGENT:MUSE:START -->
 ## Segment: Muse Spark
 
 Last updated: 2026-12-13. Scope: the Wolf MFD bridge. PRs #1–#4 are
@@ -296,3 +306,4 @@ web = detail, mfd = summary — avoid showing the same information in both.
   any file. The GitHub repo link in `index.html`/`loadout.html` is derived
   at runtime from the Pages hostname/path (`a[data-repo-link]` inline
   script; hidden off Pages). Docs refer to repo/site generically.
+<!-- AGENT:MUSE:END -->
