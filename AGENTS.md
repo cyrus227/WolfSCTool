@@ -62,13 +62,17 @@ sc-log-dashboard-web/
 │   ├── loadout-store.js        # Injectable-storage persistence for Last Build, My Loadouts, and Shopping Cart
 │   ├── erkul-export.js         # Pure in-process Erkul export payload builder & v5 auto-click bookmarklet generator
 │   ├── loadout-format.js       # Pure zero-DOM formatting, HTML badge/cell renderers, slot stats, swap column schemas, pending-cart text
-│   └── loadout-app.js          # loadout.html UI controller, sortable/grouped swap modal, per-section rule modal
+│   ├── loadout-swap-modal.js   # Sortable/grouped component & missile swap modal controller
+│   ├── loadout-rule-modal.js   # Rule editor modal & per-section gear shortcut controller
+│   ├── loadout-cart-saved.js   # Saved Loadouts (My Loadout) & Shopping Cart modal controllers
+│   └── loadout-app.js          # loadout.html core UI controller (ship selector, slots table, power/KPIs, Erkul modal)
 ├── tests/                      # Zero-dependency Node 22 (node:test) interface tests gated in deploy.yml
 │   ├── loadout-engine.test.mjs # 4.x multi-PP, multi-shield cap, cooling/IR, low-EM weapon, missile removal, Aim-Assist, shopping route tests
 │   ├── loadout-rules.test.mjs  # Injectable-storage rules persistence, legacy migrations, 7-source & Loot Verse pool tests
 │   ├── erkul-export.test.mjs   # Bookmarklet syntax (new Function), bulk grouping, missile removal export tests
 │   ├── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
 │   ├── loadout-format.test.mjs # Zero-DOM formatting, XSS escaping, badge/cell HTML, slot stats, swap columns, pending-cart tests
+│   ├── loadout-modals.test.mjs # Modal controller factory surface, cart upsert/badge, and rule section-filter contract tests
 │   └── parser.test.mjs         # Synthetic Game.log parsing, 60s BP-contract correlation, locIndex, session merge, migrate/wipe tests
 ├── catalogs/                   # Generated static JSON catalogs (auto-rebuilt daily by GitHub Actions)
 │   ├── blueprints_catalog.json # Compact blueprints with outputUuid (1,620+ entries)
