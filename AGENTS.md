@@ -44,8 +44,11 @@ This repository is a **100% static, zero-build GitHub Pages web application** (H
 sc-log-dashboard-web/
 ├── index.html                  # Game Log Dashboard (4 tabs: 藍圖總覽, 物品與位置, 任務與合約, 生涯統計)
 ├── loadout.html                # Standalone Ship Loadout Builder & Rule Engine subpage
-├── styles.css                  # Shared dark minimalist design tokens, fluid responsive layout (up to 1920px)
+├── styles.css                  # Shared dark design tokens (design-system/MASTER.md), fluid responsive layout (up to 1920px)
 ├── loadout.css                 # Loadout Builder layout, Erkul-style vertical power pip columns, modals
+├── design-system/
+│   └── MASTER.md               # Single Source of Truth for palette (#5b7cfa), typography (IBM Plex/Noto Sans TC/JetBrains Mono), left-bar accents, RWD
+├── assets/                     # Brand & favicon PNG assets (brand-logo.png, favicon.png, favicon-32.png, apple-touch-icon.png)
 ├── js/
 │   ├── app.js                  # Game Log Dashboard controller, File System Access API 5m watcher, scmdb rewards, backup export/import
 │   ├── parser.js               # Game.log / logbackups incremental parser (blueprints, item locations, sessions, contracts)
