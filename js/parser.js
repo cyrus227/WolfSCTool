@@ -51,7 +51,7 @@ export function normalizeBlueprintName(raw) {
   return cleanBlueprintName(raw).toLowerCase();
 }
 
-export function isConsumableClass(cls) {
+function isConsumableClass(cls) {
   if (!cls) return false;
   const low = cls.toLowerCase();
   return (
@@ -62,7 +62,7 @@ export function isConsumableClass(cls) {
   );
 }
 
-export function categorizeItemFallback(cls) {
+function categorizeItemFallback(cls) {
   if (!cls) return "其他";
   const low = cls.toLowerCase();
   if (/(rifle|smg|pistol|shotgun|sniper|lmg|launcher|knife|weap)/.test(low)) return "個人武器";
@@ -92,7 +92,7 @@ export function mapOfficialCategory(type, subType, fallbackClass) {
   return categorizeItemFallback(fallbackClass);
 }
 
-export function cleanContractTitle(raw) {
+function cleanContractTitle(raw) {
   let s = String(raw || "")
     .replace(/<[^>]+>/g, " ")
     .replace(/\[[^\]]*Rep[^\]]*\]/gi, "")
@@ -103,13 +103,13 @@ export function cleanContractTitle(raw) {
   return s;
 }
 
-export function prettyShipName(raw) {
+function prettyShipName(raw) {
   if (!raw) return "";
   let s = String(raw).replace(/_\d+$/, "").replace(/_(GS|Unmanned|Salvage|PU|AI|Rent|Loaner)$/i, "");
   return s.replace(/_/g, " ").replace(/\s+/g, " ").trim();
 }
 
-export function mapJurisdictionToSystem(juris) {
+function mapJurisdictionToSystem(juris) {
   const j = String(juris || "").toLowerCase();
   if (j.includes("people") || j.includes("nyx") || j.includes("levski") || j.includes("delamar")) return "Nyx";
   if (j.includes("pyro") || j.includes("rough") || j.includes("headhunter") || j.includes("citizens for prosperity") || j.includes("ungoverned")) return "Pyro";
@@ -117,7 +117,7 @@ export function mapJurisdictionToSystem(juris) {
   return "";
 }
 
-export function mapShardToRegion(shard) {
+function mapShardToRegion(shard) {
   const s = String(shard || "").toLowerCase();
   if (s.includes("ape") || s.includes("apse") || s.includes("ap-")) return "亞太 (ASIA / AUS)";
   if (s.includes("use") || s.includes("usw") || s.includes("us-")) return "美洲 (US)";
@@ -125,7 +125,7 @@ export function mapShardToRegion(shard) {
   return "其他區域";
 }
 
-export function prettyItemName(cls) {
+function prettyItemName(cls) {
   if (!cls) return "";
   return cls
     .replace(/_/g, " ")

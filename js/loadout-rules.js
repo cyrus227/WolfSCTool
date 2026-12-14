@@ -1,6 +1,6 @@
 // Customizable Build Rule Engine (per Build Type) + localStorage + JSON import/export
 
-export const RULES_STORAGE_KEY = "wolfsctool_loadout_rules_v1";
+const RULES_STORAGE_KEY = "wolfsctool_loadout_rules_v1";
 
 export const SOURCE_OPTIONS = [
   { id: "shop", label: "遊戲內商店可購", short: "商店可購", kind: "shop" },
@@ -16,7 +16,7 @@ export const ALL_SOURCE_IDS = SOURCE_OPTIONS.map((o) => o.id);
 const SOURCE_BY_ID = new Map(SOURCE_OPTIONS.map((o) => [o.id, o]));
 
 // Curated 4.x high-tier component drop pools (lowercase official item names)
-export const DROP_LOCATION_POOLS = {
+const DROP_LOCATION_POOLS = {
   qv_logistics: new Set([
     "fr-66", "fr-76", "fr-86",
     "mirage", "umbra",
@@ -55,9 +55,9 @@ export const DROP_LOCATION_POOLS = {
 };
 
 // Backwards-compatible export
-export const QV_LOOT_SET = DROP_LOCATION_POOLS.qv_logistics;
+const QV_LOOT_SET = DROP_LOCATION_POOLS.qv_logistics;
 
-export const PRIORITY_KEYS = ["shields", "weapons", "cooling", "engines", "radar"];
+const PRIORITY_KEYS = ["shields", "weapons", "cooling", "engines", "radar"];
 
 export const PRIORITY_LABELS = {
   shields: "護盾 (Shields)",
@@ -67,7 +67,7 @@ export const PRIORITY_LABELS = {
   radar: "雷達 (Radar)"
 };
 
-export const DEFAULT_PRESETS = [
+const DEFAULT_PRESETS = [
   {
     id: "pve",
     name: "PvE 賞金",
@@ -204,9 +204,9 @@ export function normalizeAllowedSources(input) {
   return ["shop"];
 }
 
-export function loadRules() {
+export function loadRules(storage = globalThis.localStorage) {
   try {
-    const raw = localStorage.getItem(RULES_STORAGE_KEY);
+    const raw = storage.getItem(RULES_STORAGE_KEY);
     if (!raw) return DEFAULT_PRESETS.map(cloneRule);
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed) || !parsed.length) return DEFAULT_PRESETS.map(cloneRule);
@@ -244,13 +244,14 @@ export function loadRules() {
   }
 }
 
-export function saveRules(rules) {
-  localStorage.setItem(RULES_STORAGE_KEY, JSON.stringify(rules));
+export function saveRules(rules, storage = globalThis.localStorage) {
+  if (!storage) return;
+  storage.setItem(RULES_STORAGE_KEY, JSON.stringify(rules));
 }
 
-export function resetDefaultRules() {
+export function resetDefaultRules(storage = globalThis.localStorage) {
   const fresh = DEFAULT_PRESETS.map(cloneRule);
-  saveRules(fresh);
+  saveRules(fresh, storage);
   return fresh;
 }
 
@@ -279,7 +280,7 @@ export function isItemLootable(item) {
   return dropLocs.length > 0 || !item.craftable;
 }
 
-export function getItemDropLocations(item) {
+function getItemDropLocations(item) {
   if (!item) return [];
   const lp = getItemLootPools(item);
   if (lootVerseAvailable) {
@@ -308,7 +309,7 @@ export function getItemDropLocations(item) {
   return out;
 }
 
-export function getItemSources(item) {
+function getItemSources(item) {
   if (!item) return [];
   const out = [];
   if (item.buyable) out.push("shop");
@@ -356,7 +357,7 @@ export function getItemSourceBadges(item) {
   return badges;
 }
 
-export function buildItemSourceTooltip(item) {
+function buildItemSourceTooltip(item) {
   if (!item) return "";
   const lines = [];
   if (item.buyable) {
