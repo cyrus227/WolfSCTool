@@ -100,7 +100,10 @@
               <h2 class="panel-title">採購清單與預算 <span id="route-strategy-badge" class="pill pill-indigo" style="margin-left:6px;">最少跑點優先</span></h2>
               <div id="route-summary-sub" class="meta-sub">尚未有需購買組件</div>
             </div>
-            <button id="btn-add-all-cart" class="btn btn-primary btn-sm">+ 全部加入購物車</button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button id="btn-add-all-cart" class="btn btn-primary btn-sm">+ 全部加入購物車</button>
+              <button id="btn-rule-sec-shopping" type="button" class="btn btn-secondary btn-sm btn-icon-act" title="編輯採購與來源規則" data-open-rule-section="shopping">⚙</button>
+            </div>
           </div>
           <div class="table-wrap">
             <table class="data-table">
@@ -129,7 +132,10 @@
               <h2 class="panel-title">Power Management</h2>
               <span id="pwr-total-val" class="pwr-total-pill" title="已分配 / 總電力">0 / 0</span>
             </div>
-            <button id="btn-pwr-auto" class="btn btn-secondary btn-sm">Auto 重算</button>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button id="btn-pwr-auto" class="btn btn-secondary btn-sm">Auto 重算</button>
+              <button id="btn-rule-sec-power" type="button" class="btn btn-secondary btn-sm btn-icon-act" title="編輯電力分配與潛行規則" data-open-rule-section="power">⚙</button>
+            </div>
           </div>
 
           <div class="mode-tabs" id="pwr-mode-tabs">
@@ -148,8 +154,8 @@
               <div class="pwr-mini-label">預估散熱負載</div>
               <div class="pwr-mini-val" id="pwr-cool-val">--%</div>
             </div>
-            <div class="pwr-mini" title="艦船三軸截面積（X / Y / Z，單位 m）">
-              <div class="pwr-mini-label">截面積 CS (X/Y/Z)</div>
+            <div class="pwr-mini" title="艦船三軸截面積（Front / Side / Top，單位 m）">
+              <div class="pwr-mini-label">截面積 CS (Front/Side/Top)</div>
               <div class="pwr-mini-val pwr-mini-val-sm" id="pwr-cs-val">--</div>
             </div>
             <div class="pwr-mini" title="預估電磁訊號 (EM) / 紅外線訊號 (IR)">
@@ -416,11 +422,11 @@
       </div>
       <div class="lo-modal-body">
         <div class="rule-grid">
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="meta">
             <label>規則類型名稱</label>
             <input id="rf-name" class="select-input" type="text" />
           </div>
-          <div class="rule-field rule-field-full">
+          <div class="rule-field rule-field-full" data-rule-section="shopping">
             <div class="source-checklist-head">
               <label style="margin:0;">允許組件來源（可複選）</label>
               <div style="display:flex;gap:6px;">
@@ -430,7 +436,7 @@
             </div>
             <div id="rf-sources-checklist" class="source-checklist"></div>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="weapons">
             <label>主武器策略</label>
             <select id="rf-weapon" class="select-input">
               <option value="energy_hybrid_95">全能量優先（效率 &lt; 95% 混搭實彈，大槽優先兩兩一組）</option>
@@ -439,7 +445,7 @@
               <option value="keep_stock">保留原廠武器</option>
             </select>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="weapons">
             <label>主武器類型偏好</label>
             <select id="rf-weapon-type" class="select-input">
               <option value="any">不限（Cannon / Repeater / Gatling，預設避開蓄力）</option>
@@ -447,8 +453,9 @@
               <option value="rapid">連發／格林機砲（Repeater / Gatling）</option>
               <option value="charged">蓄力武器（Charged / Mass Driver）</option>
             </select>
+            <label class="rule-check" style="margin-top:6px;" title="在符合條件且 DPS 達該尺寸最高值 85% 以上的候選武器中，優先挑選 EM 較低者。"><input id="rf-low-em-wpn" type="checkbox" /> 優先選擇較低 EM 武器（DPS ≥ 85%）</label>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="weapons">
             <label>非駕駛員武器（砲塔）策略</label>
             <select id="rf-non-pilot-weapon" class="select-input">
               <option value="remove_all">全部移除（有駕駛員武器時；無則跟隨主武器策略，預設）</option>
@@ -456,7 +463,7 @@
               <option value="follow_main">跟隨主武器策略</option>
             </select>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="core">
             <label>護盾策略</label>
             <select id="rf-shield" class="select-input">
               <option value="high_hp_eff">高血量高效率（兼顧省電）</option>
@@ -465,7 +472,7 @@
               <option value="keep_stock">保留原廠護盾</option>
             </select>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="core">
             <label>躍遷引擎策略</label>
             <select id="rf-qt" class="select-input">
               <option value="balanced">速度與航程平衡（Civilian A 優先，無則最高效率）</option>
@@ -475,7 +482,7 @@
               <option value="keep_stock">保留原廠躍遷</option>
             </select>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="core">
             <label>雷達策略</label>
             <select id="rf-radar" class="select-input">
               <option value="low_pip_high_aim">最少電力格數換最高 Aim-Assist</option>
@@ -484,31 +491,31 @@
               <option value="keep_stock">保留原廠雷達</option>
             </select>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="shopping">
             <label>採購路線最佳化</label>
             <select id="rf-route" class="select-input">
               <option value="fewest_stops">最少跑點優先（略貴無妨）</option>
               <option value="cheapest">最低總價優先</option>
             </select>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="power">
             <label>維生固定電力格數（戰鬥模式）</label>
             <input id="rf-life" class="select-input" type="number" min="0" max="2" value="1" />
           </div>
         </div>
 
         <div class="rule-grid" style="margin-top:12px;">
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="weapons missiles core">
             <label>硬體與飛彈規則</label>
-            <label class="rule-check"><input id="rf-match-vel" type="checkbox" /> 主武器彈速一致化</label>
-            <label class="rule-check"><input id="rf-max-rack" type="checkbox" /> 可換飛彈架一律選最大飛彈尺寸</label>
-            <label class="rule-check"><input id="rf-em-msl" type="checkbox" /> S1–S3 飛彈一律使用 EM 飛彈</label>
-            <label class="rule-check"><input id="rf-keep-pp" type="checkbox" /> 發電廠夠用就保留原廠（不硬追最高）</label>
-            <label class="rule-check"><input id="rf-keep-cool" type="checkbox" /> 冷卻器夠用就保留原廠</label>
-            <label class="rule-check"><input id="rf-rm-cool" type="checkbox" /> 雙冷卻器單顆夠用時自動拆除第 2 顆</label>
-            <label class="rule-check" title="大型艦船（S5 以上）會依目前配裝的剩餘電力模擬所有候選雷達，自動挑選實際 Aim-Assist 最遠的型號；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船依剩餘電力選最遠 Aim-Assist（僅 S5 以下省電）</label>
+            <label class="rule-check" data-rule-section="weapons"><input id="rf-match-vel" type="checkbox" /> 主武器彈速一致化</label>
+            <label class="rule-check" data-rule-section="missiles"><input id="rf-max-rack" type="checkbox" /> 可換飛彈架一律選最大飛彈尺寸</label>
+            <label class="rule-check" data-rule-section="missiles"><input id="rf-em-msl" type="checkbox" /> S1–S3 飛彈一律使用 EM 飛彈</label>
+            <label class="rule-check" data-rule-section="core"><input id="rf-keep-pp" type="checkbox" /> 發電廠夠用就保留原廠（不硬追最高）</label>
+            <label class="rule-check" data-rule-section="core"><input id="rf-keep-cool" type="checkbox" /> 冷卻器夠用就保留原廠</label>
+            <label class="rule-check" data-rule-section="core"><input id="rf-rm-cool" type="checkbox" /> 雙冷卻器單顆夠用時自動拆除第 2 顆</label>
+            <label class="rule-check" data-rule-section="core" title="大型艦船（S5 以上）會依目前配裝的剩餘電力模擬所有候選雷達，自動挑選實際 Aim-Assist 最遠的型號；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船依剩餘電力選最遠 Aim-Assist（僅 S5 以下省電）</label>
           </div>
-          <div class="rule-field">
+          <div class="rule-field" data-rule-section="power">
             <label>SCM 電力分配優先序（由高到低）</label>
             <div id="rf-prio-list" class="prio-list"></div>
             <label class="rule-check" style="margin-top:8px;" title="S5 以上大型艦船引擎仍保底 1 格，剩餘電力會優先分配給雷達等其他系統，最後才給引擎。"><input id="rf-large-eng-lowest" type="checkbox" /> S5 以上大型艦將引擎設為最低順位（保底 1 格）</label>
@@ -518,7 +525,7 @@
         </div>
       </div>
       <div class="lo-modal-foot">
-        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <div id="rule-foot-full-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
           <button id="btn-rule-new" class="btn btn-secondary btn-sm">+ 新增自訂類型</button>
           <button id="btn-rule-del" class="btn btn-secondary btn-sm">刪除自訂類型</button>
           <button id="btn-rule-export" class="btn btn-secondary btn-sm">匯出規則 JSON</button>
@@ -526,6 +533,7 @@
           <input id="file-rule-import" type="file" accept=".json" class="hidden" />
           <button id="btn-rule-reset" class="btn btn-secondary btn-sm">還原預設</button>
         </div>
+        <button id="btn-rule-open-full" type="button" class="btn btn-secondary btn-sm hidden">開啟完整規則 ⚙</button>
         <button id="btn-rule-save" class="btn btn-primary btn-sm">儲存並套用規則</button>
       </div>
     </div>

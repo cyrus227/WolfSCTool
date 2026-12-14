@@ -5,6 +5,9 @@ Thumbs.db
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+.collab/
 *.proto
 *.local
 Game.log

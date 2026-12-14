@@ -214,6 +214,23 @@
   letter-spacing: 0.04em;
   color: var(--text-muted);
 }
+.slot-group-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.slot-group-gear {
+  padding: 2px 7px;
+  min-width: 24px;
+  height: 22px;
+  line-height: 1;
+  font-size: 12px;
+  opacity: 0.78;
+}
+.slot-group-gear:hover {
+  opacity: 1;
+}
 
 .slot-size-badge {
   display: inline-flex;

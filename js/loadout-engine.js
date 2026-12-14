@@ -331,7 +331,19 @@ export function autoBuildShip(ship, itemMaps, rule) {
       const byVel = cands.filter((w) => Math.abs((w.weapon.speed || 0) - targetVel) <= 160);
       if (byVel.length) cands = byVel;
     }
-    cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0) || (b.weapon.burstDps || 0) - (a.weapon.burstDps || 0));
+    if (rule.preferLowEmWeapon && cands.length > 1) {
+      const topDps = Math.max(...cands.map((w) => w.weapon.sustainedDps || w.weapon.burstDps || 0));
+      const minDps = topDps * 0.85;
+      const pool = cands.filter((w) => (w.weapon.sustainedDps || w.weapon.burstDps || 0) >= minDps);
+      if (pool.length) cands = pool;
+      cands.sort((a, b) =>
+        (a.emMax || a.emMin || 99999) - (b.emMax || b.emMin || 99999) ||
+        (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0) ||
+        (b.weapon.burstDps || 0) - (a.weapon.burstDps || 0)
+      );
+    } else {
+      cands.sort((a, b) => (b.weapon.sustainedDps || 0) - (a.weapon.sustainedDps || 0) || (b.weapon.burstDps || 0) - (a.weapon.burstDps || 0));
+    }
     return cands[0] || null;
   };
 
@@ -473,16 +485,22 @@ export function autoBuildShip(ship, itemMaps, rule) {
     if (mCands[0]) s.missileItem = mCands[0];
   }
 
-  // 3. Shields
+  // 3. Shields (SC 4.x cap: only first 2 shields draw power / emit EM / regen; shields #3+ only add HP pool)
   const shdSlots = slots.filter((s) => s.category === "Shield" && s.editable);
   if (rule.shieldStrategy !== "keep_stock" && shdSlots.length) {
-    for (const s of shdSlots) {
+    shdSlots.forEach((s, idx) => {
       let cands = getCandidatesForSlot("Shield", s.size, itemMaps, src, s, ship, false).filter((x) => x.shield && x.shield.hp > 0);
-      if (rule.shieldStrategy === "stealth" && !rule.stealthAllowNonStealthDefense) {
-        const st = cands.filter((x) => x.itemClass === "Stealth");
-        if (st.length) cands = st;
-      }
-      if (rule.shieldStrategy === "max_hp") {
+      if (rule.shieldStrategy === "stealth") {
+        if (idx < 2) {
+          // First 2 active shields MUST prioritize Stealth class
+          const st = cands.filter((x) => x.itemClass === "Stealth");
+          if (st.length) cands = st;
+          cands.sort((a, b) => (a.emMax || a.emMin || 9999) - (b.emMax || b.emMin || 9999) || (b.shield.hp || 0) - (a.shield.hp || 0) || (b.shield.regen || 0) - (a.shield.regen || 0));
+        } else {
+          // 3rd+ shields only add HP pool (0 power, 0 EM, 0 regen) -> pick highest Shield HP
+          cands.sort((a, b) => (b.shield.hp || 0) - (a.shield.hp || 0) || (a.minPrice || 0) - (b.minPrice || 0));
+        }
+      } else if (rule.shieldStrategy === "max_hp" || idx >= 2) {
         cands.sort((a, b) => (b.shield.hp || 0) - (a.shield.hp || 0) || (b.shield.regen || 0) - (a.shield.regen || 0));
       } else {
         // high_hp_eff: prefer high HP + regen with lower power pips
@@ -493,7 +511,7 @@ export function autoBuildShip(ship, itemMaps, rule) {
         });
       }
       if (cands[0]) s.item = cands[0];
-    }
+    });
   }
 
   // 4. Quantum Drive
@@ -844,12 +862,11 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const wpnPoolCap = Number(ship.wpnPoolMax > 0 ? ship.wpnPoolMax : Math.max(Number(stockMaxSeg.WeaponGun || 4), 4));
   const maxWpn = wpnRaw > 0 ? Math.min(Math.max(Math.ceil(wpnRaw), 1), Math.max(wpnPoolCap, 1)) : 0;
   const maxEng = Number(stockMaxSeg.FlightController || 4);
-  // Respect ship shield controller active cap (e.g., Prowler Utility 4xS2 uses 2 active generators)
-  const rawShdPips = shdSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0);
-  const stockShdRaw = slots.filter((s) => s.category === "Shield" && s.stockItem).reduce((a, s) => a + (Number(s.stockItem.pwrMax) || 0), 0);
-  const stockShdSeg = Number(stockMaxSeg.Shield || rawShdPips);
-  const shdScale = stockShdRaw > 0 && stockShdSeg < stockShdRaw ? stockShdSeg / stockShdRaw : 1;
-  const maxShd = Math.max(1, Math.round(rawShdPips * shdScale));
+  // SC 4.x shield controller cap: only the first 2 shields draw power pips, emit EM, and regen; shields #3+ only add HP pool
+  const activeShdSlots = shdSlots.slice(0, 2);
+  const maxShd = activeShdSlots.length
+    ? Math.max(1, activeShdSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0))
+    : 0;
   const maxCool = coolSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0);
   const maxQt = qdSlots.reduce((a, s) => a + (Number(s.item.pwrMax) || 0), 0) || 3;
   const radarItem = radarSlots[0]?.item || null;
@@ -878,7 +895,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     }
     return blocks;
   };
-  const activeShdCount = shdScale < 1 ? Math.max(1, Math.round(shdSlots.length * shdScale)) : shdSlots.length;
+  const activeShdCount = activeShdSlots.length;
   const coolerCols = coolSlots.map((s, idx) => {
     const cMax = Math.max(1, Number(s.item.pwrMax) || 1);
     const cMin = Math.min(cMax, Math.max(1, Math.ceil(Number(s.item.pwrMin) || 1)));
@@ -896,7 +913,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   const pipBlocks = {
     weapons: buildPipBlocks([], maxWpn),
     engines: buildPipBlocks([], maxEng),
-    shields: buildPipBlocks(shdSlots, maxShd, activeShdCount),
+    shields: buildPipBlocks(activeShdSlots, maxShd, activeShdCount),
     quantum: buildPipBlocks(qdSlots, maxQt),
     radar: buildPipBlocks(radarSlots, maxRadar),
     life: buildPipBlocks([], maxLife),
@@ -953,7 +970,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     pips.quantum = 0;
     pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
     pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
-    const sneakScmCoolTarget = Math.max(1, ppCoolDemand + pips.radar);
+    const sneakScmCoolTarget = Math.max(1, (pips.engines + pips.radar + minCool) + pips.radar);
     allocateCoolers(sneakScmCoolTarget, rem);
   } else if (mode === "sneak_nav") {
     let rem = totalGen;
@@ -963,7 +980,7 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
     pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
     pips.quantum = Math.min(maxQt, rem); rem -= pips.quantum;
-    const sneakNavCoolTarget = Math.max(1, ppCoolDemand + pips.quantum + pips.radar);
+    const sneakNavCoolTarget = Math.max(1, (pips.engines + pips.radar + pips.quantum + minCool) + pips.quantum + pips.radar);
     allocateCoolers(sneakNavCoolTarget, rem);
   } else if (mode === "nav") {
     let rem = totalGen;
@@ -971,7 +988,8 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     pips.radar = Math.min(minRadar, rem); rem -= pips.radar;
     pips.engines = Math.min(Math.min(1, maxEng), rem); rem -= pips.engines;
     pips.quantum = Math.min(maxQt, rem); rem -= pips.quantum;
-    const navCoolTarget = Math.max(1, ppCoolDemand + pips.quantum + pips.radar + pips.life);
+    const navEstUsed = Math.min(totalGen, pips.life + pips.radar + maxEng + pips.quantum + minCool);
+    const navCoolTarget = Math.max(1, navEstUsed + pips.quantum + pips.radar + pips.life);
     const coolUsed = allocateCoolers(navCoolTarget, rem);
     rem -= coolUsed;
     const extraEng = Math.min(maxEng - pips.engines, rem);
@@ -1016,7 +1034,8 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
     const frac = cc.max > 0 ? Math.min(1, cc.pips / cc.max) : 0;
     return a + cc.coolGen * frac;
   }, 0);
-  const coolDemand = Math.max(1, ppCoolDemand + pips.shields + pips.radar + pips.life + pips.quantum);
+  // Exact SC 4.x coolant demand: PowerPlant heat scales with actual USED power pips (+ active shields/radar/life/quantum)
+  const coolDemand = Math.max(1, used + pips.shields + pips.radar + pips.life + pips.quantum);
   const coolingPct = Math.round((coolGenTotal / coolDemand) * 100);
   const coolingLoadPct = coolGenTotal > 0 ? Math.round((coolDemand / coolGenTotal) * 100) : null;
   const coolDeficit = coolGenTotal < coolDemand ? 1 : 0;
@@ -1055,8 +1074,12 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   }, 0);
   const coolEm = coolerCols.reduce((a, cc) => a + calcItemEm(cc.slot.item, cc.pips, cc.max), 0);
   const radarEm = radarItem && pips.radar > 0 ? calcItemEm(radarItem, pips.radar, maxRadar) : 0;
-  const shdEm = shdSlots.length && pips.shields > 0
-    ? shdSlots.reduce((a, s) => a + calcItemEm(s.item, (pips.shields / Math.max(1, shdScale)) / shdSlots.length, Number(s.item.pwrMax) || 1), 0) * shdScale
+  const shdEm = activeShdSlots.length && pips.shields > 0
+    ? activeShdSlots.reduce((a, s) => {
+        const sMax = Number(s.item.pwrMax) || 1;
+        const share = maxShd > 0 ? pips.shields * (sMax / maxShd) : 0;
+        return a + calcItemEm(s.item, share, sMax);
+      }, 0)
     : 0;
   const qtEm = pips.quantum > 0 ? qdSlots.reduce((a, s) => a + (Number(s.item.emMax) || 0), 0) : 0;
   const wpnEfficiency = wpnRaw > 0 ? Math.min(1, pips.weapons / wpnRaw) : 1;
@@ -1072,9 +1095,11 @@ export function simulatePower(ship, slots, itemMaps, rule, mode = "scm", manualP
   let estIr = 0;
   if (activeCoolers.length) {
     const sumMaxCool = activeCoolers.reduce((a, cc) => a + cc.coolGen, 0);
-    const sumIrMax = activeCoolers.reduce((a, cc) => a + (Number(cc.slot?.item?.irMax) || 0), 0);
     const loadRatio = sumMaxCool > 0 ? Math.min(1, irCoolLoad / sumMaxCool) : 0;
-    estIr = Math.round(sumIrMax * loadRatio * irMult);
+    estIr = Math.round(activeCoolers.reduce((a, cc) => {
+      const pipFrac = cc.max > 0 ? Math.min(1, cc.pips / cc.max) : 0;
+      return a + (Number(cc.slot?.item?.irMax) || 0) * Math.min(pipFrac, loadRatio);
+    }, 0) * irMult);
   }
 
   return { mode, totalGen, used, spare, coreDeficit, pips, max, pipBlocks, coolerCols, minRadar, coolingPct, coolingLoadPct, coolDemand: Math.round(coolDemand), coolGenTotal: Math.round(coolGenTotal), aimAssist, estEm, estIr, wpnEfficiency };
@@ -1135,11 +1160,12 @@ export function computeHeadlineStats(ship, slots, wpnEfficiency = 1, simPips = n
 
   const racks = active.filter((s) => s.category === "MissileLauncher");
   const missileDmg = wpnOnline ? Math.round(racks.reduce((a, s) => a + (s.missileItem?.missile?.damage || 0) * (s.missileCount || 0), 0)) : 0;
-  const missileTotalCount = racks.reduce((a, s) => a + (s.missileCount || 0), 0);
+  const missileTotalCount = racks.reduce((a, s) => a + (s.missileItem ? (s.missileCount || 0) : 0), 0);
 
   const shds = active.filter((s) => s.category === "Shield" && s.item?.shield);
   const shieldHp = shdOnline ? Math.round(shds.reduce((a, s) => a + (s.item.shield.hp || 0), 0)) : 0;
-  const shieldRegen = shdOnline ? Math.round(shds.reduce((a, s) => a + (s.item.shield.regen || 0), 0)) : 0;
+  // SC 4.x shield controller cap: only the first 2 shields contribute to Shield Regen
+  const shieldRegen = shdOnline ? Math.round(shds.slice(0, 2).reduce((a, s) => a + (s.item.shield.regen || 0), 0)) : 0;
 
   const qd = active.find((s) => s.category === "QuantumDrive" && s.item)?.item || null;
   const qtSpool = qd?.quantum?.spool || 0;

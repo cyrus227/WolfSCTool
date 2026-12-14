@@ -76,6 +76,7 @@ export const DEFAULT_PRESETS = [
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95", // energy_hybrid_95 | all_energy | all_ballistic | keep_stock
     weaponTypePref: "any", // any | cannon | rapid | charged
+    preferLowEmWeapon: false,
     nonPilotWeaponStrategy: "remove_all", // remove_all | keep_stock | follow_main
     matchVelocity: true,
     largestMissileRack: false,
@@ -103,6 +104,7 @@ export const DEFAULT_PRESETS = [
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95",
     weaponTypePref: "rapid",
+    preferLowEmWeapon: false,
     nonPilotWeaponStrategy: "remove_all",
     matchVelocity: true,
     largestMissileRack: false,
@@ -129,6 +131,8 @@ export const DEFAULT_PRESETS = [
     description: "潛行關閉武/盾/維生（引1/雷1/冷1）追求最低 EM；不限隱匿類護盾，開全電仍滿足自衛電力；潛行 NAV 亦壓低至引1/雷1/維0。",
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95",
+    weaponTypePref: "any",
+    preferLowEmWeapon: true,
     nonPilotWeaponStrategy: "remove_all",
     matchVelocity: true,
     largestMissileRack: false,
@@ -155,6 +159,8 @@ export const DEFAULT_PRESETS = [
     description: "最速／長航程躍遷優先，搭配高血量防搶護盾，減少跑點與花費。",
     allowedSources: ["shop"],
     weaponStrategy: "energy_hybrid_95",
+    weaponTypePref: "any",
+    preferLowEmWeapon: false,
     nonPilotWeaponStrategy: "remove_all",
     matchVelocity: true,
     largestMissileRack: false,
@@ -219,6 +225,7 @@ export function loadRules() {
         name: (p.id === "stealth" && p.builtin && p.name === "雙模式隱匿 Stealth") ? "隱匿 Stealth" : (p.name || DEFAULT_PRESETS[0].name),
         weaponStrategy: ws,
         weaponTypePref: wt,
+        preferLowEmWeapon: p.preferLowEmWeapon !== undefined ? !!p.preferLowEmWeapon : (p.id === "stealth"),
         qtStrategy: qtStrat,
         nonPilotWeaponStrategy: ["remove_all", "keep_stock", "follow_main"].includes(p.nonPilotWeaponStrategy)
           ? p.nonPilotWeaponStrategy
