@@ -1,25 +1,24 @@
 import {
-  loadRules, saveRules, resetDefaultRules, cloneRule,
-  SOURCE_OPTIONS, ALL_SOURCE_IDS, PRIORITY_LABELS,
-  normalizeAllowedSources, setLootVerseAvailable, getItemSourceTag, getItemSourceBadges
+  loadRules, setLootVerseAvailable, getItemSourceTag
 } from "./loadout-rules.js";
 import {
-  buildItemMaps, extractShipSlots, getCandidatesForSlot,
+  buildItemMaps, extractShipSlots,
   autoBuildShip, findBestRadarForSlot, findBestCoolerForSlot, simulatePower, computeHeadlineStats, computeShoppingRoute, getRackSpec
 } from "./loadout-engine.js";
 import { startVersionWatcher } from "./version-check.js";
 import { ERKUL_BM_VERSION, ERKUL_BM_VER_KEY, buildErkulExportPayload, buildErkulBookmarkletHref } from "./erkul-export.js";
 import {
-  loadSavedLoadouts, saveSavedLoadouts, loadCart, saveCart,
-  saveLastBuild as saveLastBuildRecord, loadLastBuildRecord, applySavedChangesToSlots,
-  snapshotLoadout, applySavedLoadoutToSlots
+  loadSavedLoadouts, loadCart,
+  saveLastBuild as saveLastBuildRecord, loadLastBuildRecord, applySavedChangesToSlots
 } from "./loadout-store.js";
 import {
-  fmtNum, formatIsoToLocal, escapeAttr, gradeLetter, craftWrenchHtml,
-  cstoneMiniHtml, lootVerseMiniHtml, renderExpandedBadgesHtml, renderCompCellHtml,
-  summarizeRule, formatSlotStats, getSlotSortRank, controlBadgeHtml,
-  buildCartPendingText, getSwapStatColumns, getWeaponSwapGroup, getWeaponDmgCategory
+  fmtNum, formatIsoToLocal, escapeAttr,
+  renderExpandedBadgesHtml, renderCompCellHtml,
+  summarizeRule, formatSlotStats, getSlotSortRank, controlBadgeHtml
 } from "./loadout-format.js";
+import { createSwapModalController } from "./loadout-swap-modal.js";
+import { createRuleModalController } from "./loadout-rule-modal.js";
+import { createCartSavedController } from "./loadout-cart-saved.js";
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -78,6 +77,10 @@ function getActiveRule() {
   return state.rules.find((r) => r.id === state.activeRuleId) || state.rules[0];
 }
 
+const swapModal = createSwapModalController({ state, $, getActiveRule, clearManualPips, renderAll, saveLastBuild });
+const ruleModal = createRuleModalController({ state, $, getActiveRule, renderPresets, applyAutoBuild, showToast });
+const cartSaved = createCartSavedController({ state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast });
+
 async function loadBuildInfo(fallbackIso) {
   const el = $("site-last-updated");
   try {
@@ -112,7 +115,7 @@ function renderPresets() {
   const addBtn = document.createElement("button");
   addBtn.className = "preset-pill";
   addBtn.textContent = "+ 自訂規則";
-  addBtn.onclick = () => openRuleModal(true);
+  addBtn.onclick = () => ruleModal.openRuleModal(true);
   bar.appendChild(addBtn);
 
   $("active-rule-summary").textContent = summarizeRule(getActiveRule());
@@ -248,7 +251,7 @@ function renderSlots() {
       if (gearBtn) {
         gearBtn.onclick = (e) => {
           e.stopPropagation();
-          openRuleModal(false, rank.group);
+          ruleModal.openRuleModal(false, rank.group);
         };
       }
       tbody.appendChild(gTr);
@@ -379,7 +382,7 @@ function renderSlots() {
         renderAll();
         saveLastBuild();
       } else if (canSwapMain) {
-        openSwapModal(s, false);
+        swapModal.openSwapModal(s, false);
       }
     };
     tbody.appendChild(tr);
@@ -429,7 +432,7 @@ function renderSlots() {
           renderAll();
           saveLastBuild();
         } else if (canSwapMissile) {
-          openSwapModal(s, true);
+          swapModal.openSwapModal(s, true);
         }
       };
       tbody.appendChild(mTr);
@@ -508,7 +511,7 @@ function renderPowerAndKpis() {
   const rTbody = $("lo-route-tbody");
   rTbody.innerHTML = "";
   for (const l of route.lines) {
-    const inCart = isInCart(state.ship?.className, l.name);
+    const inCart = cartSaved.isInCart(state.ship?.className, l.name);
     const fullItem = state.itemMaps?.byName?.get(String(l.name || "").toLowerCase()) || null;
     const compHtml = fullItem
       ? renderCompCellHtml(fullItem, fullItem.size, { category: fullItem.type, showIcons: false, showCstone: false })
@@ -527,7 +530,7 @@ function renderPowerAndKpis() {
     const btn = tr.querySelector("button[data-add-shop]");
     if (btn) {
       btn.onclick = () => {
-        addShopLineToCart(l);
+        cartSaved.addShopLineToCart(l);
         renderPowerAndKpis();
       };
     }
@@ -536,7 +539,7 @@ function renderPowerAndKpis() {
   if (route.lootItems.length) {
     const itemsHtml = route.lootItems.map((x, idx) => {
       const it = x.item;
-      const inCart = isInCart(state.ship?.className, it.name);
+      const inCart = cartSaved.isInCart(state.ship?.className, it.name);
       return `
         <div class="loot-acq-item">
           <div style="display:flex;align-items:center;gap:8px;min-width:0;">
@@ -560,7 +563,7 @@ function renderPowerAndKpis() {
       btn.onclick = () => {
         const entry = route.lootItems[Number(btn.dataset.addLootIdx)];
         if (entry) {
-          addLootEntryToCart(entry);
+          cartSaved.addLootEntryToCart(entry);
           renderPowerAndKpis();
         }
       };
@@ -787,681 +790,6 @@ function openErkulModal() {
   $("erkul-modal-backdrop").classList.remove("hidden");
 }
 
-// Saved Loadouts (My Loadout) — self-contained localStorage persistence
-function updateSavedBadge() {
-  const el = $("saved-count-badge");
-  if (el) el.textContent = String(state.savedLoadouts.length);
-}
-
-function snapshotCurrentLoadout(name, note = "") {
-  return snapshotLoadout({
-    name, note,
-    ship: state.ship, slots: state.slots, itemMaps: state.itemMaps, rule: getActiveRule(),
-    powerMode: state.powerMode, buildMode: state.buildMode,
-    manualPips: getManualPips(), manualPipsByMode: state.manualPipsByMode
-  });
-}
-
-function applySavedLoadout(rec) {
-  if (!rec) return;
-  const ship = state.ships.find((s) => s.className === rec.shipClass);
-  if (!ship) {
-    showToast(`找不到艦船資料：${rec.shipName}`);
-    return;
-  }
-  if (rec.ruleId && state.rules.some((r) => r.id === rec.ruleId)) {
-    state.activeRuleId = rec.ruleId;
-  }
-  selectShip(ship, false);
-  state.slots = extractShipSlots(ship, state.itemMaps);
-
-  const applied = applySavedLoadoutToSlots(state.slots, rec, state.itemMaps);
-  state.powerMode = applied.powerMode;
-  state.buildMode = applied.buildMode;
-  state.manualPipsByMode = applied.manualPipsByMode;
-  renderPresets();
-  renderAll();
-  saveLastBuild();
-  $("saved-modal-backdrop").classList.add("hidden");
-  showToast(`已載入配裝「${rec.name}」`);
-}
-
-function openSavedModal(focusSaveInput = false) {
-  if (state.ship) {
-    const rule = getActiveRule();
-    $("saved-name-input").value = `${state.ship.name} · ${rule.name}`;
-    $("saved-note-input").value = "";
-  }
-  $("saved-search").value = "";
-  renderSavedModal();
-  $("saved-modal-backdrop").classList.remove("hidden");
-  if (focusSaveInput) {
-    setTimeout(() => {
-      $("saved-name-input").focus();
-      $("saved-name-input").select();
-    }, 30);
-  }
-}
-
-function renderSavedModal() {
-  updateSavedBadge();
-  const q = ($("saved-search")?.value || "").trim().toLowerCase();
-  const list = state.savedLoadouts.filter((rec) => {
-    if (!q) return true;
-    return (
-      (rec.name || "").toLowerCase().includes(q) ||
-      (rec.shipName || "").toLowerCase().includes(q) ||
-      (rec.note || "").toLowerCase().includes(q) ||
-      (rec.ruleName || "").toLowerCase().includes(q)
-    );
-  });
-
-  const tbody = $("saved-tbody");
-  tbody.innerHTML = "";
-  if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;" class="meta-sub">${state.savedLoadouts.length ? "找不到符合條件的已儲存配裝。" : "尚未儲存任何配裝，請在上方輸入名稱並點擊「💾 儲存目前配裝」。"}</td></tr>`;
-    return;
-  }
-
-  for (const rec of list) {
-    const tr = document.createElement("tr");
-    const sum = rec.summary || {};
-    const modeLabel = { scm: "SCM", nav: "NAV", sneak_scm: "潛行 SCM", sneak_nav: "潛行 NAV" }[rec.powerMode] || "SCM";
-    tr.innerHTML = `
-      <td>
-        <strong>${escapeAttr(rec.name)}</strong>
-        ${rec.note ? `<div class="meta-sub">${escapeAttr(rec.note)}</div>` : ""}
-      </td>
-      <td><span class="pill pill-muted">${escapeAttr(rec.shipName)}</span></td>
-      <td class="meta-sub">${escapeAttr(rec.ruleName || "--")} · ${modeLabel}</td>
-      <td class="mono meta-sub" style="color:var(--text);">DPS ${fmtNum(sum.sustainedDps || 0)} · SHD ${fmtNum(sum.shieldHp || 0)} · EM ${fmtNum(sum.estEm || 0)}</td>
-      <td class="mono meta-sub">${formatIsoToLocal(rec.savedAt)}</td>
-      <td style="text-align:right;white-space:nowrap;">
-        <button type="button" class="btn btn-primary btn-sm" data-saved-act="load">載入</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="overwrite" title="用目前畫面上的艦船配裝覆寫此存檔">覆寫</button>
-        <button type="button" class="btn-cart-remove" data-saved-act="delete" title="刪除此配裝" aria-label="刪除此配裝" style="vertical-align:middle;margin-left:2px;">✕</button>
-      </td>
-    `;
-    tr.querySelector('[data-saved-act="load"]').onclick = () => applySavedLoadout(rec);
-    tr.querySelector('[data-saved-act="overwrite"]').onclick = () => {
-      if (!state.ship) return;
-      const updated = snapshotCurrentLoadout(rec.name, rec.note);
-      if (!updated) return;
-      updated.id = rec.id;
-      const idx = state.savedLoadouts.findIndex((x) => x.id === rec.id);
-      if (idx >= 0) state.savedLoadouts[idx] = updated;
-      saveSavedLoadouts(state.savedLoadouts);
-      renderSavedModal();
-      showToast(`已覆寫更新「${rec.name}」`);
-    };
-    tr.querySelector('[data-saved-act="delete"]').onclick = () => {
-      state.savedLoadouts = state.savedLoadouts.filter((x) => x.id !== rec.id);
-      saveSavedLoadouts(state.savedLoadouts);
-      renderSavedModal();
-      showToast(`已刪除配裝「${rec.name}」`);
-    };
-    tbody.appendChild(tr);
-  }
-}
-
-// Shopping Cart
-function cartItemId(shipClass, itemName) {
-  return `${shipClass || "unknown"}::${itemName || ""}`;
-}
-
-function isInCart(shipClass, itemName) {
-  const id = cartItemId(shipClass, itemName);
-  return state.cart.some((c) => c.id === id);
-}
-
-function updateCartBadge() {
-  const el = $("cart-count-badge");
-  if (!el) return;
-  const remaining = state.cart.filter((c) => !c.installed).length;
-  el.textContent = String(remaining);
-  el.title = `購物車共 ${state.cart.length} 項（尚餘 ${remaining} 項未安裝）`;
-}
-
-function upsertCartItem(entry, silent = false) {
-  const existing = state.cart.find((c) => c.id === entry.id);
-  if (existing) {
-    existing.qty = entry.qty;
-    existing.shop = entry.shop;
-    existing.hub = entry.hub;
-    existing.location = entry.location;
-    existing.unitPrice = entry.unitPrice;
-    existing.isLoot = entry.isLoot;
-    existing.sourceLabel = entry.sourceLabel;
-    if (!silent) showToast(`已更新購物車：${entry.name}`);
-  } else {
-    state.cart.push(entry);
-    if (!silent) showToast(`已加入購物車：${entry.qty}× ${entry.name}`);
-  }
-  saveCart(state.cart);
-  updateCartBadge();
-}
-
-function addShopLineToCart(l, silent = false) {
-  if (!state.ship || !l) return;
-  const fullItem = state.itemMaps?.byName?.get(String(l.name || "").toLowerCase()) || null;
-  upsertCartItem({
-    id: cartItemId(state.ship.className, l.name),
-    shipClass: state.ship.className,
-    shipName: state.ship.name,
-    name: l.name,
-    qty: l.qty || 1,
-    isLoot: false,
-    shop: l.shop,
-    hub: l.hub || l.shop,
-    location: l.location || "",
-    unitPrice: l.unitPrice || 0,
-    sourceLabel: "",
-    uuid: fullItem?.uuid || "",
-    craftable: !!fullItem?.craftable,
-    fyBpSlug: fullItem?.fyBpSlug || "",
-    bought: false,
-    installed: false
-  }, silent);
-}
-
-function addLootEntryToCart(x, silent = false) {
-  if (!state.ship || !x?.item) return;
-  const it = x.item;
-  const badges = getItemSourceBadges(it).map((b) => b.short).join(" / ");
-  upsertCartItem({
-    id: cartItemId(state.ship.className, it.name),
-    shipClass: state.ship.className,
-    shipName: state.ship.name,
-    name: it.name,
-    qty: x.qty || 1,
-    isLoot: true,
-    shop: "",
-    hub: "非商店／掉落取得",
-    location: "",
-    unitPrice: 0,
-    sourceLabel: badges || "掉落限定",
-    uuid: it.uuid || "",
-    craftable: !!it.craftable,
-    fyBpSlug: it.fyBpSlug || "",
-    bought: false,
-    installed: false
-  }, silent);
-}
-
-function addAllRouteToCart() {
-  const route = state.lastRoute;
-  if (!state.ship || (!route.lines.length && !route.lootItems.length)) {
-    showToast("目前採購清單為空");
-    return;
-  }
-  for (const l of route.lines) addShopLineToCart(l, true);
-  for (const x of route.lootItems) addLootEntryToCart(x, true);
-  const totalAdded = route.lines.length + route.lootItems.length;
-  renderPowerAndKpis();
-  showToast(`已將 ${state.ship.name} 的 ${totalAdded} 項組件全部加入購物車！`);
-}
-
-function renderCartModal() {
-  updateCartBadge();
-  document.querySelectorAll("#cart-group-switch .build-switch-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.group === state.cartGroupBy);
-  });
-
-  const totalItems = state.cart.length;
-  const boughtCount = state.cart.filter((c) => c.bought).length;
-  const installedCount = state.cart.filter((c) => c.installed).length;
-  const totalBudget = state.cart.reduce((a, c) => a + (c.isLoot ? 0 : (c.unitPrice || 0) * (c.qty || 1)), 0);
-  const remainBudget = state.cart.reduce((a, c) => a + (c.isLoot || c.bought ? 0 : (c.unitPrice || 0) * (c.qty || 1)), 0);
-
-  $("cart-summary-bar").innerHTML = `
-    <div>
-      共 <strong>${totalItems}</strong> 項 · 已購買 <strong>${boughtCount}</strong> · 已安裝 <strong>${installedCount}</strong>
-    </div>
-    <div>
-      尚需花費：<strong style="color:var(--amber);">${fmtNum(remainBudget)} aUEC</strong>
-      <span class="meta-sub" style="margin-left:8px;">（總預算 ${fmtNum(totalBudget)} aUEC）</span>
-    </div>
-  `;
-
-  const tbody = $("cart-tbody");
-  tbody.innerHTML = "";
-  if (!state.cart.length) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:28px;" class="meta-sub">購物車目前是空的，請從「採購清單與預算」點擊「+ 加入」或「+ 全部加入購物車」。</td></tr>`;
-    return;
-  }
-
-  const sorted = [...state.cart].sort((a, b) => {
-    const ga = state.cartGroupBy === "ship" ? (a.shipName || "") : (a.hub || "zzz");
-    const gb = state.cartGroupBy === "ship" ? (b.shipName || "") : (b.hub || "zzz");
-    return ga.localeCompare(gb) || Number(a.installed) - Number(b.installed) || (a.name || "").localeCompare(b.name || "");
-  });
-
-  let lastGroup = null;
-  for (const item of sorted) {
-    const groupTitle = state.cartGroupBy === "ship"
-      ? `艦船：${item.shipName}`
-      : (item.isLoot ? "非商店／掉落取得" : `採購地點：${item.hub}`);
-    if (groupTitle !== lastGroup) {
-      lastGroup = groupTitle;
-      const gTr = document.createElement("tr");
-      gTr.className = "slot-group-row";
-      gTr.innerHTML = `<td colspan="8">${escapeAttr(groupTitle)}</td>`;
-      tbody.appendChild(gTr);
-    }
-
-    const subtotal = item.isLoot ? 0 : (item.unitPrice || 0) * (item.qty || 1);
-    const isDone = item.bought && item.installed;
-    const tr = document.createElement("tr");
-    tr.className = isDone ? "cart-row-done" : "";
-    const locHtml = item.isLoot
-      ? `<span class="src-badge src-qv">${escapeAttr(item.sourceLabel || "掉落限定")}</span>`
-      : `${escapeAttr(item.shop)} <span class="meta-sub">(${escapeAttr(item.location)})</span>`;
-
-    const fullItem = state.itemMaps?.byName?.get(String(item.name || "").toLowerCase()) || null;
-    const cartCompHtml = fullItem
-      ? renderCompCellHtml(fullItem, fullItem.size, { category: fullItem.type, showCstone: true })
-      : `${craftWrenchHtml(item)}<strong>${escapeAttr(item.name)}</strong><span class="comp-ext-links">${cstoneMiniHtml(item)}${lootVerseMiniHtml(item)}</span>`;
-
-    tr.innerHTML = `
-      <td><span class="pill pill-muted">${escapeAttr(item.shipName)}</span></td>
-      <td>
-        <div class="cart-qty-ctrl">
-          <button type="button" class="cart-qty-btn" data-qty="-1">−</button>
-          <span class="mono" style="min-width:18px;text-align:center;">${item.qty}</span>
-          <button type="button" class="cart-qty-btn" data-qty="1">+</button>
-        </div>
-      </td>
-      <td>${cartCompHtml}</td>
-      <td>${locHtml}</td>
-      <td class="mono" style="text-align:right;">${item.isLoot ? "--" : fmtNum(subtotal)}</td>
-      <td class="cart-check-cell"><input type="checkbox" data-chk="bought" ${item.bought ? "checked" : ""} aria-label="已購買" /></td>
-      <td class="cart-check-cell"><input type="checkbox" data-chk="installed" ${item.installed ? "checked" : ""} aria-label="已安裝" /></td>
-      <td style="text-align:center;"><button type="button" class="btn-cart-remove" title="從購物車移除" aria-label="從購物車移除">✕</button></td>
-    `;
-
-    tr.querySelectorAll(".cart-qty-btn").forEach((b) => {
-      b.onclick = () => {
-        const nextQty = Math.max(1, (item.qty || 1) + Number(b.dataset.qty));
-        item.qty = nextQty;
-        saveCart(state.cart);
-        renderCartModal();
-      };
-    });
-    tr.querySelector('input[data-chk="bought"]').onchange = (e) => {
-      item.bought = e.target.checked;
-      if (!item.bought) item.installed = false;
-      saveCart(state.cart);
-      renderCartModal();
-    };
-    tr.querySelector('input[data-chk="installed"]').onchange = (e) => {
-      item.installed = e.target.checked;
-      if (item.installed) item.bought = true;
-      saveCart(state.cart);
-      renderCartModal();
-    };
-    tr.querySelector(".btn-cart-remove").onclick = () => {
-      state.cart = state.cart.filter((c) => c.id !== item.id);
-      saveCart(state.cart);
-      renderCartModal();
-      renderPowerAndKpis();
-    };
-
-    tbody.appendChild(tr);
-  }
-}
-
-// Swap Modal
-function openSwapModal(slot, isMissile) {
-  state.swapSlotId = slot.id;
-  state.swapIsMissile = isMissile;
-  state.swapDmgFilter = "all";
-  state.swapClassFilter = "all";
-  state.swapGradeFilter = "all";
-  const cat = isMissile ? "Missile" : slot.category;
-  const sz = isMissile ? slot.missileSize : slot.size;
-  state.swapSort = { ...getSwapStatColumns(cat, state.ship).defaultSort };
-  $("swap-modal-title").textContent = isMissile
-    ? `更換飛彈（S${sz} · ${slot.label}）`
-    : `更換 ${slot.label}（S${sz} ${cat}）`;
-  $("swap-search").value = "";
-  $("swap-source-filter").value = "all";
-  const dmgBar = $("swap-wpn-dmg-bar");
-  if (dmgBar) {
-    dmgBar.classList.toggle("hidden", cat !== "WeaponGun");
-    dmgBar.querySelectorAll(".wpn-dmg-btn").forEach((b) => {
-      b.classList.toggle("active", b.dataset.dmg === "all");
-    });
-  }
-  const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
-  const canRemoveCooler = !isMissile && slot.category === "Cooler" && coolerCount >= 2;
-  const canRemoveWeapon = !isMissile && slot.category === "WeaponGun" && slot.editable;
-  const canRemoveMissile = isMissile && slot.missileEditable !== false;
-  const rmBtn = $("btn-swap-remove");
-  rmBtn.classList.toggle("hidden", !(canRemoveCooler || canRemoveWeapon || canRemoveMissile));
-  rmBtn.textContent = canRemoveMissile
-    ? "卸除此飛彈（留空）"
-    : canRemoveWeapon
-      ? "卸除此武器（留空）"
-      : "移除此冷卻器（留空）";
-  renderSwapList();
-  $("swap-modal-backdrop").classList.remove("hidden");
-}
-
-function renderSwapList() {
-  const slot = state.slots.find((s) => s.id === state.swapSlotId);
-  if (!slot) return;
-  const cat = state.swapIsMissile ? "Missile" : slot.category;
-  const sz = state.swapIsMissile ? slot.missileSize : slot.size;
-  const srcFilter = $("swap-source-filter").value;
-  const allowedFilter = srcFilter === "rule" ? normalizeAllowedSources(getActiveRule()) : srcFilter;
-  const q = $("swap-search").value.trim().toLowerCase();
-
-  const { cols: statCols } = getSwapStatColumns(cat, state.ship);
-  const allCols = [
-    { key: "name", label: "組件名稱", align: "left", defaultDir: "asc", isText: true, val: (it) => it.name || "" },
-    ...statCols,
-    { key: "price", label: "最低價", align: "right", defaultDir: "asc", val: (it) => it.minPrice || Number.MAX_SAFE_INTEGER }
-  ];
-
-  // Render sortable table header
-  const thead = $("swap-thead");
-  const sk = state.swapSort.key;
-  const sd = state.swapSort.dir;
-  thead.innerHTML = `<tr>${allCols.map((c) => {
-    const isSorted = sk === c.key;
-    const arrow = isSorted ? (sd === "asc" ? "▲" : "▼") : "⇅";
-    const alignStyle = c.align === "right" ? "text-align:right;" : "";
-    return `<th class="th-sort ${isSorted ? "is-sorted" : ""}" data-sort="${c.key}" style="${alignStyle}">${c.label}<span class="th-sort-arrow">${arrow}</span></th>`;
-  }).join("")}</tr>`;
-  thead.querySelectorAll("th[data-sort]").forEach((th) => {
-    th.onclick = () => {
-      const k = th.dataset.sort;
-      const colDef = allCols.find((x) => x.key === k);
-      if (state.swapSort.key === k) {
-        state.swapSort.dir = state.swapSort.dir === "asc" ? "desc" : "asc";
-      } else {
-        state.swapSort = { key: k, dir: colDef?.defaultDir || "desc" };
-      }
-      renderSwapList();
-    };
-  });
-
-  const rawCands = getCandidatesForSlot(cat, sz, state.itemMaps, allowedFilter, slot, state.ship, state.swapIsMissile);
-  const distinctClasses = [...new Set(rawCands.map((c) => String(c.itemClass || "").trim()).filter(Boolean))].sort();
-  const distinctGrades = [...new Set(rawCands.map((c) => Number(c.grade)).filter((g) => g >= 1 && g <= 4))].sort((a, b) => a - b);
-  const hasMultiClass = distinctClasses.length > 1;
-  const hasMultiGrade = distinctGrades.length > 1;
-
-  if (!hasMultiClass || (state.swapClassFilter !== "all" && !distinctClasses.includes(state.swapClassFilter))) {
-    state.swapClassFilter = "all";
-  }
-  if (!hasMultiGrade || (state.swapGradeFilter !== "all" && !distinctGrades.includes(Number(state.swapGradeFilter)))) {
-    state.swapGradeFilter = "all";
-  }
-
-  const attrBar = $("swap-attr-filter-bar");
-  const clsEl = $("swap-class-filter");
-  const grdEl = $("swap-grade-filter");
-  if (attrBar && clsEl && grdEl) {
-    attrBar.classList.toggle("hidden", !(hasMultiClass || hasMultiGrade));
-    clsEl.classList.toggle("hidden", !hasMultiClass);
-    grdEl.classList.toggle("hidden", !hasMultiGrade);
-    if (hasMultiClass) {
-      clsEl.innerHTML = `<span class="swap-attr-label">類型</span>` +
-        `<button type="button" class="swap-attr-btn ${state.swapClassFilter === "all" ? "active" : ""}" data-cls="all">全部</button>` +
-        distinctClasses.map((cls) => `<button type="button" class="swap-attr-btn ${state.swapClassFilter === cls ? "active" : ""}" data-cls="${escapeAttr(cls)}">${escapeAttr(cls)}</button>`).join("");
-      clsEl.querySelectorAll("button[data-cls]").forEach((b) => {
-        b.onclick = () => {
-          state.swapClassFilter = b.dataset.cls || "all";
-          renderSwapList();
-        };
-      });
-    }
-    if (hasMultiGrade) {
-      grdEl.innerHTML = `<span class="swap-attr-label">等級</span>` +
-        `<button type="button" class="swap-attr-btn ${state.swapGradeFilter === "all" ? "active" : ""}" data-grd="all">全部</button>` +
-        distinctGrades.map((g) => {
-          const lt = gradeLetter(g);
-          return `<button type="button" class="swap-attr-btn grade-${lt.toLowerCase()} ${String(state.swapGradeFilter) === String(g) ? "active" : ""}" data-grd="${g}">${lt}</button>`;
-        }).join("");
-      grdEl.querySelectorAll("button[data-grd]").forEach((b) => {
-        b.onclick = () => {
-          state.swapGradeFilter = b.dataset.grd || "all";
-          renderSwapList();
-        };
-      });
-    }
-  }
-
-  let cands = rawCands;
-  if (cat === "WeaponGun" && state.swapDmgFilter && state.swapDmgFilter !== "all") {
-    cands = cands.filter((c) => getWeaponDmgCategory(c) === state.swapDmgFilter);
-  }
-  if (hasMultiClass && state.swapClassFilter !== "all") {
-    cands = cands.filter((c) => String(c.itemClass || "").trim() === state.swapClassFilter);
-  }
-  if (hasMultiGrade && state.swapGradeFilter !== "all") {
-    cands = cands.filter((c) => Number(c.grade) === Number(state.swapGradeFilter));
-  }
-  if (q) cands = cands.filter((c) => c.name.toLowerCase().includes(q) || (c.itemClass || "").toLowerCase().includes(q));
-
-  const sortCol = allCols.find((c) => c.key === sk) || allCols[0];
-  const mul = sd === "asc" ? 1 : -1;
-  const cmpItems = (a, b) => {
-    const va = sortCol.val(a);
-    const vb = sortCol.val(b);
-    let cmp = sortCol.isText
-      ? String(va).localeCompare(String(vb))
-      : (Number(va) || 0) - (Number(vb) || 0);
-    if (cmp !== 0) return cmp * mul;
-    return (a.name || "").localeCompare(b.name || "");
-  };
-
-  if (cat === "WeaponGun") {
-    cands.sort((a, b) => getWeaponSwapGroup(a).order - getWeaponSwapGroup(b).order || cmpItems(a, b));
-  } else {
-    cands.sort(cmpItems);
-  }
-
-  const currentEquippedClass = state.swapIsMissile ? slot.missileItem?.className : (!slot.removed ? slot.item?.className : null);
-  const tbody = $("swap-tbody");
-  tbody.innerHTML = "";
-  const colSpan = allCols.length;
-  let lastWpnGroup = null;
-  for (const it of cands) {
-    if (cat === "WeaponGun") {
-      const grp = getWeaponSwapGroup(it);
-      if (grp.key !== lastWpnGroup) {
-        lastWpnGroup = grp.key;
-        const gTr = document.createElement("tr");
-        gTr.className = "slot-group-row";
-        gTr.innerHTML = `<td colspan="${colSpan}">${grp.label}</td>`;
-        tbody.appendChild(gTr);
-      }
-    }
-    const isEquipped = !!(currentEquippedClass && it.className === currentEquippedClass);
-    const tr = document.createElement("tr");
-    tr.className = `slot-row ${isEquipped ? "is-equipped" : ""}`;
-    const statCells = statCols.map((c) => {
-      const alignStyle = c.align === "right" ? "text-align:right;" : "";
-      return `<td class="mono" style="${alignStyle}white-space:nowrap;">${c.fmt(it)}</td>`;
-    }).join("");
-
-    tr.innerHTML = `
-      <td>${renderCompCellHtml(it, sz, { category: cat, showGrade: hasMultiGrade, isEquipped, showCstone: true, showStockShips: true })}</td>
-      ${statCells}
-      <td class="mono" style="text-align:right;white-space:nowrap;">${it.minPrice ? fmtNum(it.minPrice) : "--"}</td>
-    `;
-    tr.onclick = (e) => {
-      if (e.target.closest("a")) return;
-      const applyAll = $("swap-apply-all").checked;
-      const targets = applyAll
-        ? state.slots.filter((s) =>
-            s.category === slot.category &&
-            (s.category !== "WeaponGun" || s.control === slot.control) &&
-            (state.swapIsMissile ? s.missileSize === slot.missileSize : (s.size === slot.size && s.editable))
-          )
-        : [slot];
-      for (const t of targets) {
-        t.removed = false;
-        if (state.swapIsMissile) {
-          t.missileItem = it;
-        } else {
-          t.item = it;
-          if (t.category === "MissileLauncher") {
-            if (/MSD-/i.test(it.name || "")) { const spec = getRackSpec(it); t.missileCount = spec.count; t.missileSize = spec.mSize; }
-          }
-        }
-      }
-      state.buildMode = "custom";
-      clearManualPips();
-      $("swap-modal-backdrop").classList.add("hidden");
-      renderAll();
-      saveLastBuild();
-    };
-    tbody.appendChild(tr);
-  }
-}
-
-// Rule Editor Modal
-function renderPriorityEditor() {
-  const list = $("rf-prio-list");
-  list.innerHTML = "";
-  state.editPrio.forEach((k, idx) => {
-    const div = document.createElement("div");
-    div.className = "prio-item";
-    div.innerHTML = `
-      <span>${idx + 1}. ${PRIORITY_LABELS[k] || k}</span>
-      <div class="prio-btns">
-        <button class="prio-btn" data-dir="-1" ${idx === 0 ? "disabled" : ""}>▲</button>
-        <button class="prio-btn" data-dir="1" ${idx === state.editPrio.length - 1 ? "disabled" : ""}>▼</button>
-      </div>
-    `;
-    div.querySelectorAll(".prio-btn").forEach((b) => {
-      b.onclick = () => {
-        const d = Number(b.dataset.dir);
-        const j = idx + d;
-        if (j < 0 || j >= state.editPrio.length) return;
-        [state.editPrio[idx], state.editPrio[j]] = [state.editPrio[j], state.editPrio[idx]];
-        renderPriorityEditor();
-      };
-    });
-    list.appendChild(div);
-  });
-}
-
-function renderSourcesChecklist(selectedList) {
-  const wrap = $("rf-sources-checklist");
-  const selected = new Set(normalizeAllowedSources(selectedList));
-  wrap.innerHTML = "";
-  for (const opt of SOURCE_OPTIONS) {
-    const lbl = document.createElement("label");
-    lbl.className = "rule-check";
-    lbl.innerHTML = `<input type="checkbox" value="${opt.id}" ${selected.has(opt.id) ? "checked" : ""} /> <span>${opt.label}</span>`;
-    wrap.appendChild(lbl);
-  }
-}
-
-const RULE_SECTION_TITLES = {
-  weapons: "武器系統規則",
-  missiles: "飛彈系統規則",
-  core: "核心系統規則",
-  power: "Power Management 規則",
-  shopping: "採購與來源規則"
-};
-
-function applyRuleModalSectionFilter(section = null) {
-  const modal = $("rule-modal-backdrop");
-  if (!modal) return;
-  const isSection = !!(section && RULE_SECTION_TITLES[section]);
-  modal.querySelectorAll("[data-rule-section]").forEach((el) => {
-    const secs = String(el.dataset.ruleSection || "").split(/\s+/).filter(Boolean);
-    const visible = !isSection || secs.includes(section);
-    el.classList.toggle("hidden", !visible);
-  });
-  const fullFoot = $("rule-foot-full-actions");
-  const openFullBtn = $("btn-rule-open-full");
-  if (fullFoot) fullFoot.classList.toggle("hidden", isSection);
-  if (openFullBtn) openFullBtn.classList.toggle("hidden", !isSection);
-}
-
-function openRuleModal(createNew = false, section = null) {
-  let r = getActiveRule();
-  if (createNew) {
-    const copy = cloneRule(r);
-    copy.id = `custom_${Date.now()}`;
-    copy.name = `${r.name} (自訂)`;
-    copy.builtin = false;
-    state.rules.push(copy);
-    state.activeRuleId = copy.id;
-    saveRules(state.rules);
-    r = copy;
-    renderPresets();
-  }
-  const secTitle = section && RULE_SECTION_TITLES[section];
-  $("rule-modal-title").textContent = secTitle
-    ? `編輯${secTitle}：${r.name}`
-    : `編輯配裝規則：${r.name}`;
-  $("rf-name").value = r.name;
-  renderSourcesChecklist(r.allowedSources);
-  $("rf-weapon").value = r.weaponStrategy;
-  $("rf-weapon-type").value = r.weaponTypePref || "any";
-  $("rf-low-em-wpn").checked = !!r.preferLowEmWeapon;
-  $("rf-non-pilot-weapon").value = r.nonPilotWeaponStrategy || "remove_all";
-  $("rf-shield").value = r.shieldStrategy;
-  $("rf-qt").value = r.qtStrategy;
-  $("rf-radar").value = r.radarStrategy;
-  $("rf-route").value = r.routeStrategy;
-  $("rf-life").value = r.lifeSupportPips ?? 1;
-  $("rf-match-vel").checked = !!r.matchVelocity;
-  $("rf-max-rack").checked = !!r.largestMissileRack;
-  $("rf-em-msl").checked = !!r.emMissilesS1S3;
-  $("rf-keep-pp").checked = !!r.keepStockPP;
-  $("rf-keep-cool").checked = !!r.keepStockCooler;
-  $("rf-rm-cool").checked = !!r.removeRedundantCooler;
-  $("rf-radar-s5").checked = !!r.radarApplyBelowS5Only;
-  $("rf-large-eng-lowest").checked = r.largeShipEngineLowest !== false;
-  $("rf-stealth-dual").checked = !!r.stealthDualMode;
-  $("rf-stealth-nav").checked = !!r.stealthNavLowPower;
-  state.editPrio = [...(r.powerPriority || ["shields", "weapons", "cooling", "engines", "radar"])];
-  renderPriorityEditor();
-  $("btn-rule-del").disabled = !!r.builtin;
-  applyRuleModalSectionFilter(createNew ? null : section);
-  $("rule-modal-backdrop").classList.remove("hidden");
-}
-
-function saveRuleFromModal() {
-  const r = getActiveRule();
-  r.name = $("rf-name").value.trim() || r.name;
-  const checkedSources = [...document.querySelectorAll("#rf-sources-checklist input[type='checkbox']:checked")].map((el) => el.value);
-  r.allowedSources = checkedSources.length ? checkedSources : ["shop"];
-  delete r.sourceMode;
-  r.weaponStrategy = $("rf-weapon").value;
-  r.weaponTypePref = $("rf-weapon-type").value || "any";
-  r.preferLowEmWeapon = $("rf-low-em-wpn").checked;
-  r.nonPilotWeaponStrategy = $("rf-non-pilot-weapon").value || "remove_all";
-  r.shieldStrategy = $("rf-shield").value;
-  r.qtStrategy = $("rf-qt").value;
-  r.radarStrategy = $("rf-radar").value;
-  r.routeStrategy = $("rf-route").value;
-  r.lifeSupportPips = Math.max(0, Math.min(2, Number($("rf-life").value) || 0));
-  r.matchVelocity = $("rf-match-vel").checked;
-  r.largestMissileRack = $("rf-max-rack").checked;
-  r.emMissilesS1S3 = $("rf-em-msl").checked;
-  r.keepStockPP = $("rf-keep-pp").checked;
-  r.keepStockCooler = $("rf-keep-cool").checked;
-  r.removeRedundantCooler = $("rf-rm-cool").checked;
-  r.radarApplyBelowS5Only = $("rf-radar-s5").checked;
-  r.largeShipEngineLowest = $("rf-large-eng-lowest").checked;
-  r.stealthDualMode = $("rf-stealth-dual").checked;
-  r.stealthNavLowPower = $("rf-stealth-nav").checked;
-  r.powerPriority = [...state.editPrio];
-  saveRules(state.rules);
-  $("rule-modal-backdrop").classList.add("hidden");
-  applyAutoBuild();
-  showToast(`已儲存並套用規則「${r.name}」`);
-}
-
 // Persist last edited ship & build in localStorage
 function saveLastBuild() {
   saveLastBuildRecord({
@@ -1527,113 +855,9 @@ async function init() {
         renderSlots();
       };
     }
-    $("btn-open-rules").onclick = () => openRuleModal(false, null);
-    $("btn-rule-open-full").onclick = () => {
-      const r = getActiveRule();
-      $("rule-modal-title").textContent = `編輯配裝規則：${r.name}`;
-      applyRuleModalSectionFilter(null);
-    };
-    document.querySelectorAll("[data-open-rule-section]").forEach((btn) => {
-      btn.onclick = () => openRuleModal(false, btn.dataset.openRuleSection);
-    });
-    $("btn-close-rule").onclick = () => $("rule-modal-backdrop").classList.add("hidden");
-    $("btn-src-shop-only").onclick = () => renderSourcesChecklist(["shop"]);
-    $("btn-src-all").onclick = () => renderSourcesChecklist(ALL_SOURCE_IDS);
-    $("btn-rule-save").onclick = saveRuleFromModal;
-    $("btn-rule-new").onclick = () => openRuleModal(true);
-    $("btn-rule-del").onclick = () => {
-      const r = getActiveRule();
-      if (r.builtin) return;
-      state.rules = state.rules.filter((x) => x.id !== r.id);
-      state.activeRuleId = state.rules[0].id;
-      saveRules(state.rules);
-      $("rule-modal-backdrop").classList.add("hidden");
-      applyAutoBuild();
-      showToast("已刪除自訂規則");
-    };
-    $("btn-rule-reset").onclick = () => {
-      state.rules = resetDefaultRules();
-      state.activeRuleId = "pve";
-      $("rule-modal-backdrop").classList.add("hidden");
-      applyAutoBuild();
-      showToast("已還原所有預設規則");
-    };
-    $("btn-rule-export").onclick = () => {
-      const blob = new Blob([JSON.stringify(state.rules, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "wolfsctool-loadout-rules.json";
-      a.click();
-    };
-    $("btn-rule-import").onclick = () => $("file-rule-import").click();
-    $("file-rule-import").onchange = async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      try {
-        const parsed = JSON.parse(await f.text());
-        if (!Array.isArray(parsed) || !parsed.length) throw new Error("格式錯誤");
-        state.rules = parsed;
-        state.activeRuleId = parsed[0].id;
-        saveRules(state.rules);
-        $("rule-modal-backdrop").classList.add("hidden");
-        applyAutoBuild();
-        showToast(`已匯入 ${parsed.length} 組規則`);
-      } catch (err) {
-        showToast(`匯入失敗：${err.message}`);
-      }
-      e.target.value = "";
-    };
+    ruleModal.bindEvents();
 
-    $("btn-close-swap").onclick = () => $("swap-modal-backdrop").classList.add("hidden");
-    $("swap-search").oninput = renderSwapList;
-    $("swap-source-filter").onchange = renderSwapList;
-    document.querySelectorAll("#swap-wpn-dmg-bar .wpn-dmg-btn").forEach((b) => {
-      b.onclick = () => {
-        state.swapDmgFilter = b.dataset.dmg || "all";
-        document.querySelectorAll("#swap-wpn-dmg-bar .wpn-dmg-btn").forEach((x) => {
-          x.classList.toggle("active", x.dataset.dmg === state.swapDmgFilter);
-        });
-        renderSwapList();
-      };
-    });
-    $("btn-swap-stock").onclick = () => {
-      const s = state.slots.find((x) => x.id === state.swapSlotId);
-      if (!s) return;
-      s.removed = false;
-      if (state.swapIsMissile) s.missileItem = s.stockMissile;
-      else s.item = s.stockItem;
-      state.buildMode = "custom";
-      clearManualPips();
-      $("swap-modal-backdrop").classList.add("hidden");
-      renderAll();
-      saveLastBuild();
-    };
-    $("btn-swap-remove").onclick = () => {
-      const s = state.slots.find((x) => x.id === state.swapSlotId);
-      if (!s) return;
-      const applyAll = $("swap-apply-all").checked;
-      if (state.swapIsMissile) {
-        const targets = applyAll
-          ? state.slots.filter((x) => x.category === "MissileLauncher" && x.missileSize === s.missileSize && x.missileEditable !== false)
-          : [s];
-        for (const t of targets) {
-          t.missileItem = null;
-        }
-      } else {
-        const targets = (s.category === "WeaponGun" && applyAll)
-          ? state.slots.filter((x) => x.category === "WeaponGun" && x.control === s.control && x.size === s.size && x.editable)
-          : [s];
-        for (const t of targets) {
-          t.removed = true;
-          if (t.category === "WeaponGun") t.item = null;
-        }
-      }
-      state.buildMode = "custom";
-      clearManualPips();
-      $("swap-modal-backdrop").classList.add("hidden");
-      renderAll();
-      saveLastBuild();
-    };
+    swapModal.bindEvents();
 
     document.querySelectorAll("#pwr-mode-tabs .mode-tab").forEach((b) => {
       b.onclick = () => {
@@ -1681,98 +905,11 @@ async function init() {
     };
 
     // Saved Loadouts (My Loadout) modal & controls
-    $("btn-open-saved").onclick = () => openSavedModal(false);
-    $("btn-quick-save-loadout").onclick = () => openSavedModal(true);
-    $("btn-close-saved").onclick = () => $("saved-modal-backdrop").classList.add("hidden");
-    $("saved-modal-backdrop").onclick = (e) => {
-      if (e.target === $("saved-modal-backdrop")) $("saved-modal-backdrop").classList.add("hidden");
-    };
-    $("saved-search").oninput = renderSavedModal;
-    const doSaveCurrent = () => {
-      const snap = snapshotCurrentLoadout($("saved-name-input").value, $("saved-note-input").value);
-      if (!snap) return;
-      state.savedLoadouts.unshift(snap);
-      saveSavedLoadouts(state.savedLoadouts);
-      $("saved-note-input").value = "";
-      renderSavedModal();
-      showToast(`已儲存配裝「${snap.name}」`);
-    };
-    $("btn-save-current-loadout").onclick = doSaveCurrent;
-    $("saved-name-input").onkeydown = (e) => {
-      if (e.key === "Enter") { e.preventDefault(); doSaveCurrent(); }
-    };
-    $("btn-saved-export").onclick = () => {
-      const blob = new Blob([JSON.stringify(state.savedLoadouts, null, 2)], { type: "application/json" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = "wolfsctool-my-loadouts.json";
-      a.click();
-    };
-    $("btn-saved-import").onclick = () => $("file-saved-import").click();
-    $("file-saved-import").onchange = async (e) => {
-      const f = e.target.files?.[0];
-      if (!f) return;
-      try {
-        const parsed = JSON.parse(await f.text());
-        if (!Array.isArray(parsed)) throw new Error("格式錯誤");
-        const existingIds = new Set(state.savedLoadouts.map((x) => x.id));
-        let added = 0;
-        for (const item of parsed) {
-          if (!item?.shipClass || !item?.name) continue;
-          if (!item.id || existingIds.has(item.id)) {
-            item.id = `lo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-          }
-          state.savedLoadouts.push(item);
-          existingIds.add(item.id);
-          added++;
-        }
-        saveSavedLoadouts(state.savedLoadouts);
-        renderSavedModal();
-        showToast(`已匯入 ${added} 組配裝`);
-      } catch (err) {
-        showToast(`匯入失敗：${err.message}`);
-      }
-      e.target.value = "";
-    };
-    updateSavedBadge();
+    cartSaved.bindEvents();
+    cartSaved.updateSavedBadge();
 
     // Shopping Cart modal & controls
-    $("btn-add-all-cart").onclick = addAllRouteToCart;
-    $("btn-open-cart").onclick = () => {
-      renderCartModal();
-      $("cart-modal-backdrop").classList.remove("hidden");
-    };
-    $("btn-close-cart").onclick = () => $("cart-modal-backdrop").classList.add("hidden");
-    $("cart-modal-backdrop").onclick = (e) => {
-      if (e.target === $("cart-modal-backdrop")) $("cart-modal-backdrop").classList.add("hidden");
-    };
-    document.querySelectorAll("#cart-group-switch .build-switch-btn").forEach((b) => {
-      b.onclick = () => {
-        state.cartGroupBy = b.dataset.group;
-        renderCartModal();
-      };
-    });
-    $("btn-cart-clear-done").onclick = () => {
-      const before = state.cart.length;
-      state.cart = state.cart.filter((c) => !c.installed);
-      saveCart(state.cart);
-      renderCartModal();
-      renderPowerAndKpis();
-      showToast(`已清除 ${before - state.cart.length} 項已安裝項目`);
-    };
-    $("btn-cart-clear-all").onclick = () => {
-      if (!state.cart.length) return;
-      state.cart = [];
-      saveCart(state.cart);
-      renderCartModal();
-      renderPowerAndKpis();
-      showToast("已清空購物車");
-    };
-    $("btn-cart-copy").onclick = async () => {
-      await navigator.clipboard.writeText(buildCartPendingText(state.cart));
-      showToast("已複製待採購／待安裝清單！");
-    };
-    updateCartBadge();
+    cartSaved.updateCartBadge();
 
     renderPresets();
     if (!loadLastBuild()) {
