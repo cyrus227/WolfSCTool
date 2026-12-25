@@ -824,8 +824,8 @@ function loadLastBuild() {
 async function init() {
   try {
     const [shipCat, itemCat] = await Promise.all([
-      fetch("./catalogs/ships_loadout_catalog.json").then((r) => r.json()),
-      fetch("./catalogs/ship_items_catalog.json").then((r) => r.json())
+      fetch("./catalogs/ships_loadout_catalog.json", { cache: "no-cache" }).then((r) => r.json()),
+      fetch("./catalogs/ship_items_catalog.json", { cache: "no-cache" }).then((r) => r.json())
     ]);
     state.ships = (shipCat.ships || [])
       .filter((s) => !/wikelo/i.test(s.name || "") && !/_Collector_/i.test(s.className || ""))
@@ -833,11 +833,18 @@ async function init() {
     setLootVerseAvailable(!!itemCat.hasLootVerse);
     state.itemMaps = buildItemMaps(itemCat.items || []);
     state.patch = shipCat.patch || "LIVE";
-    $("lo-patch-pill").textContent = `DATA ${state.patch}`;
+    const patchEl = $("lo-patch-pill");
+    patchEl.textContent = `DATA ${state.patch}`;
+    if (shipCat.upstreamUpdatedAt || shipCat.syncedAt) {
+      const parts = [];
+      if (shipCat.upstreamUpdatedAt) parts.push(`scunpacked-data 更新：${formatIsoToLocal(shipCat.upstreamUpdatedAt)}`);
+      if (shipCat.syncedAt) parts.push(`本站建置同步：${formatIsoToLocal(shipCat.syncedAt)}`);
+      patchEl.title = parts.join(" · ");
+    }
     if ($("lo-catalog-pill")) {
       $("lo-catalog-pill").textContent = `${fmtNum(state.ships.length)} 艘艦船 · ${fmtNum((itemCat.items || []).length)} 組件`;
     }
-    loadBuildInfo(shipCat.fetchedUtc || itemCat.fetchedUtc);
+    loadBuildInfo(shipCat.syncedAt || itemCat.syncedAt);
 
     // Wire events
     const inp = $("ship-search-input");

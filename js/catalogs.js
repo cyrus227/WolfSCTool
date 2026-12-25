@@ -57,15 +57,10 @@ export function normalizeRawBlueprints(rawObj, sourceName) {
 
 export async function loadOrFetchCatalogs(versionKey, force = false) {
   const cachedBp = await db.getCatalog("blueprints");
-  const cachedItems = await db.getCatalog("items");
-
   const needBp = force || !cachedBp || !cachedBp.count || (versionKey && versionKey !== "unknown-0" && cachedBp.versionKey !== versionKey);
-  const needItems = force || !cachedItems || !cachedItems.count || (versionKey && versionKey !== "unknown-0" && cachedItems.versionKey !== versionKey);
 
   let bpCatalog = cachedBp || null;
-  let itemCatalog = cachedItems || null;
   let bpFromCache = !needBp;
-  let itemsFromCache = !needItems;
 
   if (needBp) {
     // 1. Try local GitHub Pages pre-compressed catalog first
@@ -111,27 +106,7 @@ export async function loadOrFetchCatalogs(versionKey, force = false) {
     }
   }
 
-  if (needItems) {
-    try {
-      const res = await fetch("./catalogs/items_catalog.json", { cache: force ? "no-cache" : "default" });
-      if (res.ok) {
-        const data = await res.json();
-        if (data && data.items && Object.keys(data.items).length > 0) {
-          itemCatalog = {
-            versionKey: versionKey && versionKey !== "unknown-0" ? versionKey : (data.versionKey || "latest"),
-            fetchedUtc: data.fetchedUtc || new Date().toISOString(),
-            sourceName: data.sourceName || "GitHub Pages 靜態物品表",
-            count: Object.keys(data.items).length,
-            items: data.items
-          };
-          await db.saveCatalog("items", itemCatalog);
-          itemsFromCache = false;
-        }
-      }
-    } catch {}
-  }
-
-  return { bpCatalog, itemCatalog, bpFromCache, itemsFromCache };
+  return { bpCatalog, bpFromCache };
 }
 
 export async function importCustomBlueprints(jsonText, versionKey) {

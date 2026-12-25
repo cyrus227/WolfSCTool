@@ -65,38 +65,23 @@ async function buildBlueprints() {
   return { byOutputUuid, byOutputClass };
 }
 
-async function buildItems() {
-  const url = "https://raw.githubusercontent.com/StarCitizenWiki/scunpacked-data/master/items.json";
-  console.log("Fetching items from", url);
-  const raw = await fetchJson(url);
-  const items = {};
-  let count = 0;
-
-  for (const it of raw) {
-    const cls = String(it.className || "").trim();
-    const name = String(it.name || "").trim();
-    if (!cls || !name || name.startsWith("@LOC_")) continue;
-    items[cls] = {
-      name,
-      uuid: String(it.reference || "").trim(),
-      type: String(it.type || "").trim(),
-      subType: String(it.subType || "").trim()
-    };
-    count++;
+async function fetchUpstreamPatchInfo() {
+  try {
+    const headers = { Accept: "application/vnd.github+json" };
+    if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+    const commit = await fetchJson("https://api.github.com/repos/StarCitizenWiki/scunpacked-data/commits/master", headers);
+    const firstLine = String(commit?.commit?.message || "").split(/\r?\n/)[0].trim();
+    const date = commit?.commit?.committer?.date || commit?.commit?.author?.date || "";
+    const patch = firstLine || "latest-LIVE";
+    console.log(`Upstream scunpacked-data HEAD: ${patch} (${date || "unknown date"})`);
+    return { patch, upstreamUpdatedAt: date };
+  } catch (err) {
+    console.warn("Could not fetch scunpacked-data HEAD metadata:", err.message);
+    return { patch: "latest-LIVE", upstreamUpdatedAt: "" };
   }
-
-  const payload = {
-    versionKey: "latest",
-    fetchedUtc: new Date().toISOString(),
-    sourceName: "StarCitizenWiki/scunpacked-data (items.json)",
-    count,
-    items
-  };
-  fs.writeFileSync(path.join(OUT_DIR, "items_catalog.json"), JSON.stringify(payload), "utf8");
-  console.log(`Wrote ${count} compact items.`);
 }
 
-async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOutputClass: new Map() }) {
+async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOutputClass: new Map() }, upstreamInfo = { patch: "latest-LIVE", upstreamUpdatedAt: "" }) {
   const shipsUrl = "https://raw.githubusercontent.com/StarCitizenWiki/scunpacked-data/master/ships.json";
   const itemsUrl = "https://raw.githubusercontent.com/StarCitizenWiki/scunpacked-data/master/ship-items.json";
   console.log("Fetching ships.json & ship-items.json + FleetYards shop availability...");
@@ -594,14 +579,16 @@ async function buildShipLoadoutCatalogs(bpMaps = { byOutputUuid: new Map(), byOu
   }
 
   const syncedAt = new Date().toISOString();
+  const patchLabel = upstreamInfo?.patch || "latest-LIVE";
+  const upstreamUpdatedAt = upstreamInfo?.upstreamUpdatedAt || "";
   fs.writeFileSync(
     path.join(OUT_DIR, "ships_loadout_catalog.json"),
-    JSON.stringify({ patch: "latest-LIVE", syncedAt, count: cleanShips.length, ships: cleanShips }),
+    JSON.stringify({ patch: patchLabel, upstreamUpdatedAt, syncedAt, count: cleanShips.length, ships: cleanShips }),
     "utf8"
   );
   fs.writeFileSync(
     path.join(OUT_DIR, "ship_items_catalog.json"),
-    JSON.stringify({ patch: "latest-LIVE", syncedAt, shopSource: "FleetYards API v1", hasLootVerse: lootPoolsByCls.size > 0, count: idxItems.length, items: idxItems }),
+    JSON.stringify({ patch: patchLabel, upstreamUpdatedAt, syncedAt, shopSource: "FleetYards API v1", hasLootVerse: lootPoolsByCls.size > 0, count: idxItems.length, items: idxItems }),
     "utf8"
   );
   console.log(`Wrote ${cleanShips.length} ships & ${idxItems.length} ship items.`);
@@ -676,9 +663,8 @@ async function buildContractRewards() {
   }
 }
 
-const bpMaps = await buildBlueprints();
-await buildItems();
-await buildShipLoadoutCatalogs(bpMaps);
+const [bpMaps, upstreamInfo] = await Promise.all([buildBlueprints(), fetchUpstreamPatchInfo()]);
+await buildShipLoadoutCatalogs(bpMaps, upstreamInfo);
 await buildContractRewards();
 
 const buildInfo = {

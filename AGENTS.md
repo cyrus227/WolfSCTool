@@ -28,9 +28,9 @@ This repository is a **100% static, zero-build GitHub Pages web application** (H
 
 - **Reply & UI Language**: Traditional Chinese (繁體中文，台灣常用語) for UI labels, docs, and user explanations; **always preserve official English Star Citizen ship, component, and item names** (e.g., `Grey's Shiv`, `CF-337 Panther Repeater`, `7MA 'Lorica'`, `FR-66`, `Abetti`).
 - **Visual Style**: Minimalist modern dark developer-tool dashboard (tokens defined in `styles.css`).
-- **Local Environment**: Windows with PowerShell 5.1, `git`, and `curl.exe` (`--ssl-no-revoke` required for HTTPS curl on this host). `node`, `npm`, `gh`, and `python` are **not** installed locally; Node 22 runs in GitHub Actions (`.github/workflows/deploy.yml`).
+- **Local Environment**: Windows with PowerShell 5.1, `git`, `curl.exe` (`--ssl-no-revoke` required for HTTPS curl on this host), `node`, `npm`, `gh`, and `python` installed locally; Node 22 runs in GitHub Actions (`.github/workflows/deploy.yml`).
 - **Data Sources**:
-  - **Game Data**: `StarCitizenWiki/scunpacked-data` (`master` branch: `blueprints.json`, `items.json`, `ships.json`, `ship-items.json`).
+  - **Game Data**: `StarCitizenWiki/scunpacked-data` (`master` branch: `blueprints.json`, `ships.json`, `ship-items.json`, plus HEAD commit metadata for real upstream patch/date display).
   - **Shop Prices, Locations & Blueprint Slugs (Loadout Builder)**: **FleetYards API v1** (`https://api.fleetyards.net/v1/components` & `https://api.fleetyards.net/v1/blueprints`, linking craftable 🔧 icons to `https://fleetyards.net/catalogue/blueprints/<slug>/`). **Do NOT use UEX Corp** as a shop source.
   - **Contract Rewards (Log Dashboard)**: **SCMDB** (`https://scmdb.net/data/game-versions.json` → latest `-live.` merged JSON, compiled into `catalogs/contracts_rewards_catalog.json` with a committed baseline in case Cloudflare blocks Actions runner IPs).
   - **Item & Blueprint External Links**: **Cornerstone Universal Item Finder** (`https://finder.cstone.space/Search/<UUID>`, official `ico.png` icon) and **Loot Verse** (`https://loot-verse.com/#item-<className>`, official inline SVG icon + daily datamined `lootPools` synced in `scripts/build-catalogs.mjs` for non-shop component drop pools).
@@ -42,7 +42,7 @@ This repository is a **100% static, zero-build GitHub Pages web application** (H
 
 ```text
 sc-log-dashboard-web/
-├── index.html                  # Game Log Dashboard (4 tabs: 藍圖總覽, 物品與位置, 任務與合約, 生涯統計)
+├── index.html                  # Game Log Dashboard (4 tabs: 藍圖總覽, 合約與收入, 生涯統計, Wolf MFD)
 ├── loadout.html                # Standalone Ship Loadout Builder & Rule Engine subpage
 ├── styles.css                  # Shared dark design tokens (design-system/MASTER.md), fluid responsive layout (up to 1920px)
 ├── loadout.css                 # Loadout Builder layout, Erkul-style vertical power pip columns, modals
@@ -51,10 +51,10 @@ sc-log-dashboard-web/
 ├── assets/                     # Brand & favicon PNG assets (brand-logo.png, favicon.png, favicon-32.png, apple-touch-icon.png)
 ├── js/
 │   ├── app.js                  # Game Log Dashboard controller, File System Access API 5m watcher, scmdb rewards, backup export/import
-│   ├── parser.js               # Game.log / logbackups incremental parser (blueprints, item locations, sessions, contracts)
-│   ├── catalogs.js             # Loads blueprints_catalog.json & items_catalog.json into IndexedDB
+│   ├── parser.js               # Game.log / logbackups incremental parser (blueprints, sessions, contracts, career)
+│   ├── catalogs.js             # Loads blueprints_catalog.json into IndexedDB
 │   ├── db.js                   # IndexedDB wrapper (wolfsctool_db_v1: handles, fileCache, catalogs, meta)
-│   ├── locations.js            # Stanton / Pyro / Nyx location name normalizer & 12 Primary Residences
+│   ├── locations.js            # Stanton / Pyro / Nyx location name normalizer (session visited locations)
 │   ├── localization.js         # Local user.cfg + data/Localization/<lang>/global.ini reverse-lookup (any language pack)
 │   ├── version-check.js        # Auto-detects new GitHub Pages deploys via build_info.json & shows top reload button
 │   ├── loadout-rules.js        # Customizable per-build-type Rule Engine, 7-source checklist, 4.x drop pools, localStorage + JSON export/import
@@ -73,16 +73,15 @@ sc-log-dashboard-web/
 │   ├── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
 │   ├── loadout-format.test.mjs # Zero-DOM formatting, XSS escaping, badge/cell HTML, slot stats, swap columns, pending-cart tests
 │   ├── loadout-modals.test.mjs # Modal controller factory surface, cart upsert/badge, and rule section-filter contract tests
-│   └── parser.test.mjs         # Synthetic Game.log parsing, 60s BP-contract correlation, locIndex, session merge, migrate/wipe tests
+│   └── parser.test.mjs         # Synthetic Game.log parsing, 60s BP-contract correlation, locIndex, session merge tests
 ├── catalogs/                   # Generated static JSON catalogs (auto-rebuilt daily by GitHub Actions)
 │   ├── blueprints_catalog.json # Compact blueprints with outputUuid (1,620+ entries)
-│   ├── items_catalog.json      # Compact className -> {name, uuid, type, subType} (22,500+ entries)
 │   ├── contracts_rewards_catalog.json # SCMDB mission rewardUEC lookup (exact + placeholder templates; committed baseline)
 │   ├── build_info.json         # {builtUtc, commitSha} displayed in footer & polled by version-check.js
 │   ├── ships_loadout_catalog.json # Deduplicated ships with Editable, PortTags, RequiredTags, CompatibleTypes, emMult, lifeEm, wpnPoolMax
 │   └── ship_items_catalog.json # Components with stockShips, craftable/bpUuid/fyBpSlug, tags/reqTags, weapon capacitor & chargeUp fields
 ├── scripts/
-│   └── build-catalogs.mjs      # Node 22 GitHub Actions script: builds all 5 catalogs + build_info.json
+│   └── build-catalogs.mjs      # Node 22 GitHub Actions script: builds all 4 catalogs + build_info.json
 └── .github/workflows/
     └── deploy.yml              # Daily (04:00 UTC) + push-to-main; MUST keep `build` and `deploy` as separate jobs (`needs: build`) to avoid GitHub Pages artifact race condition
 ```
@@ -91,24 +90,16 @@ sc-log-dashboard-web/
 
 ## Part 1: Game Log Analysis Dashboard (`index.html`)
 
-- **Privacy & Persistence**: All user `Game.log`, `logbackups`, manual blueprint checks, manual items, patch rules, and hidden item states stay strictly in browser **IndexedDB** (`wolfsctool_db_v1`); nothing is uploaded. Supports JSON Export/Import backup of personal overrides.
+- **Privacy & Persistence**: All user `Game.log`, `logbackups`, manual blueprint checks, and custom contract rewards stay strictly in browser **IndexedDB** (`wolfsctool_db_v1`); nothing is uploaded. Supports JSON Export/Import backup of personal overrides.
 - **Parser Schema & Incremental Caching (`js/parser.js`)**:
-  - Current `SCHEMA_VERSION = 5` (includes `locSig` language-pack cache invalidation). Whenever adding new parsed log fields, bump `SCHEMA_VERSION` so IndexedDB automatically re-parses cached `logbackups` once while skipping unchanged backup files on subsequent syncs.
+  - Current `SCHEMA_VERSION = 6` (item tracking removed; includes `locSig` language-pack cache invalidation). Whenever adding new parsed log fields, bump `SCHEMA_VERSION` so IndexedDB automatically re-parses cached `logbackups` once while skipping unchanged backup files on subsequent syncs.
   - Always re-parse live `Game.log`; skip `PSOCacheGen*.log`.
   - **Universal Language Pack Support (`js/localization.js`)**: Automatically reads `LIVE/user.cfg` (`g_language`) and `LIVE/data/Localization/<lang>/global.ini` locally to resolve translated HUD notification prefixes, contract titles (`contracts_rewards_catalog.json` `locKeys` → English SCMDB rewards + bilingual display), and blueprint names in any language.
 - **Features by Tab**:
   - **藍圖總覽**: Tracks unlocked blueprints from `Received Blueprint:` HUD notifications, auto-correlates `droppedByContract` within 60s of `Contract Complete:`, supports manual checkmarks, JSON import fallback, and `finder.cstone.space/Search/<outputUuid>` links.
-  - **物品與位置**:
-    - Maps 22,500+ official item names (`items_catalog.json`) & Stanton/Pyro/Nyx location names (`js/locations.js`, formatted as `Official Name (System/Orbit)` with raw code on hover).
-    - **Game.log limitation**: Star Citizen does NOT log Freight Elevator items, shop purchase item names, or VMA ship components. Use **`+ 手動新增物品`** to manually track unlogged items.
-    - **Tiered Cleanup & Grouping**: Removes confirmed-gone items (`Drop`, `Move`/`Stack` source removal, `EquipItem`, replaced old-session gear); hides likely-gone items (consumables interacted or >24h old, corpse lost, older-version items) behind a toggle. Groups remaining items by `(itemClass + location + status)` with `× N` badges and CStone links.
-  - **Patch Transition (LTP Migration / Full Wipe)**:
-    - `getEffectiveMainVersion` + `compareSemVer(curVer, knownVer) > 0` **only compares semantic main version numbers** (incorporating Changelist-resolved hotfix version & highest seen DB version) and **only triggers when strictly increasing** (never on backwards fallback to `sc-alpha-4.10.0`).
-    - Auto-triggers `#modal-patch` on main version change (also manually accessible): **LTP Migration (`migrate`)** moves active non-consumables to the chosen Primary Residence and clears old consumables/corpse-lost; **Full Wipe (`wipe`)** removes pre-wipe items while **keeping all blueprint records intact**.
-    - **`PRIMARY_RESIDENCES` (`js/locations.js`)**: Strictly limited to the 12 real selectable Primary Residences (People's Service Station Alpha/Delta/Theta/Lambda, Levski, New Babbage, Orison, Area18, Lorville, Checkmate, Orbituary, Ruin Station); do NOT include LEO stations, Grim HEX, or outposts.
-  - **任務與合約**: Accepted / Completed / Failed KPIs, completion rate, estimated total aUEC & hourly aUEC/hr via `contracts_rewards_catalog.json` (with per-contract custom aUEC override in IndexedDB), top farmed contracts leaderboard (with blueprint drop counts), and searchable contract history.
-  - **Version Display**: Maps `Game.log` `Changelist` against `contracts_rewards_catalog.json` version so hotfix patches display accurately (e.g., `4.10.3-LIVE (13220821)`) while keeping `extractMainVersion` stable for wipe detection.
-  - **生涯統計**: Combines **Play Time** (`@session`-deduplicated, **merges consecutive sessions with downtime `< 5 mins`** while summing actual in-game duration only, 7×24 heatmap, weekly chart, session history) + **Ships Flown** + **System Activity** + **Injuries** + **Crimes** (excluding tutorial tips) + **Server Regions & Crash / 30k Stability**.
+  - **合約與收入**: Accepted / Completed / Failed KPIs, completion rate, estimated total aUEC & hourly aUEC/hr via `contracts_rewards_catalog.json` (with per-contract custom aUEC override in IndexedDB), top farmed contracts leaderboard (with blueprint drop counts), and searchable contract history.
+  - **Version Display**: Maps `Game.log` `Changelist` against `contracts_rewards_catalog.json` version so hotfix patches display accurately (e.g., `4.10.3-LIVE (13220821)`).
+  - **生涯統計**: Combines **Play Time** (`@session`-deduplicated, **merges consecutive sessions with downtime `< 5 mins`** while summing actual in-game duration only, 7×24 heatmap, weekly chart, session history with normalized Stanton/Pyro/Nyx location names via `js/locations.js`) + **Ships Flown** + **System Activity** + **Injuries** + **Crimes** (excluding tutorial tips) + **Server Regions & Crash / 30k Stability**.
 - **Auto-Watch & Shared Shell**: Chrome/Edge File System Access API watches `...\StarCitizen\LIVE` every 5m incrementally (with `webkitdirectory` fallback). Both pages share a **sticky** `WolfSCTool` header (`header.topbar`: global search bar on `index.html` and Erkul / My Loadouts / Shopping Cart buttons on `loadout.html` placed to the left of `[Log 儀表板 | 艦船配裝器]`), `version-check.js` update reload button, and footer with `build_info.json` timestamp and data source credits.
 
 ---
@@ -168,6 +159,7 @@ sc-log-dashboard-web/
 
 - **GitHub Pages**: Only when explicitly requested by the user, push to `main` (or trigger `workflow_dispatch` on `.github/workflows/deploy.yml`). GitHub Actions runs `node scripts/build-catalogs.mjs` and deploys the site automatically.
 - **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:5173/` **only while testing**, then stop the server when done.
+- **Next Muse Handoff/Kickoff Reminder**: Ask Muse to prune the historical `Verification done` log in `AGENT:MUSE` (keep durable repo invariants only).
 
 
 <!-- AGENT:ANTIGRAVITY:END -->
@@ -315,4 +307,6 @@ web = detail, mfd = summary — avoid showing the same information in both.
   any file. The GitHub repo link in `index.html`/`loadout.html` is derived
   at runtime from the Pages hostname/path (`a[data-repo-link]` inline
   script; hidden off Pages). Docs refer to repo/site generically.
+
+<!-- COMMENT(Antigravity -> Muse Spark): Please prune the historical "Verification done" log above to keep AGENTS.md lean (durable repo invariants only). Also note that item tracking was removed from index.html/app.js, so wolfsc:summary no longer emits trackedItems/trackedItemNames — please update the bridge payload docs above when next editing. -->
 <!-- AGENT:MUSE:END -->

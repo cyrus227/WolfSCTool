@@ -1,6 +1,6 @@
 import { prettyLocation } from "./locations.js";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 const RX_TS = /^<(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)>/;
 const RX_SESSION = /\[Trace\]\s+@session:\s+'([^']+)'/;
@@ -17,20 +17,6 @@ const RX_JURIS = /<SHUDEvent_OnNotification>\s+Added notification "Entered\s+([^
 const RX_SHIP = /<Vehicle Control Flow>.*?control token for '([^']+)'/;
 const RX_JOINPU = /<Join PU>.*?shard\[([^\]]+)\]/;
 const RX_REQLOC = /<RequestLocationInventory>.*?Location\[([^\]]+)\]/;
-const RX_ATTACH = /<AttachmentReceived>\s+Player\[([^\]]+)\]\s+Attachment\[([^,\]]+),\s*([^,\]]+),\s*([^\]]+)\]\s+Status\[([^\]]+)\]\s+Port\[([^\]]+)\]/;
-const RX_MOVE = /<Add Inventory Management Move>.*?Type\[([^\]]+)\]\s+SourceInventory\[([^\]]+)\]\s+TargetInventory\[([^\]]+)\]\s+ItemClass\[([^\]]+)\]\s+StoredEntity\[([^\]]+)\]/;
-const RX_ADDNEW = /<Update Container Items Add New Item>.*?Class\[([^\]]+)\].*?SourceInventory\[([^\]]+)\]/;
-const RX_DROPFROM = /<Inventory Drop From Container>.*?item\s+\[(\d+)\]/;
-const RX_CORPSE = /<Adding non kept item[^>]*>\s+Item\s+'([^']+?)\s+-\s+Class\(([^)]+)\)/;
-const RX_EQUIP = /<EquipItem>.*?Inventory\[([^\]]+)\]\s+Class\[([^\]]+)\]/;
-
-const IGNORED_CLASSES = new Set([
-  "body_01_nomagicpocket",
-  "universal_necksock_01",
-  "fp_visor",
-  "mobiglas_01",
-  "carryable_1h_cy_dummy"
-]);
 
 export function cleanBlueprintName(raw) {
   let s = String(raw || "").trim();
@@ -49,47 +35,6 @@ export function extractMainVersion(raw) {
 
 export function normalizeBlueprintName(raw) {
   return cleanBlueprintName(raw).toLowerCase();
-}
-
-function isConsumableClass(cls) {
-  if (!cls) return false;
-  const low = cls.toLowerCase();
-  return (
-    low.includes("drink") || low.includes("food") || low.includes("medpen") ||
-    low.includes("hemozal") || low.includes("cruz") || low.includes("water") ||
-    low.includes("_mag") || low.includes("ammo") || low.includes("vial") ||
-    low.includes("flare") || low.includes("grenade") || low.includes("oxypen")
-  );
-}
-
-function categorizeItemFallback(cls) {
-  if (!cls) return "其他";
-  const low = cls.toLowerCase();
-  if (/(rifle|smg|pistol|shotgun|sniper|lmg|launcher|knife|weap)/.test(low)) return "個人武器";
-  if (/(optics|barrel|ubarrel|mag_|ammo|supp|flhd)/.test(low)) return "配件 / 彈藥";
-  if (/(undersuit|helmet|armor|core|arms|legs|backpack|jacket|pants|boots)/.test(low)) return "裝甲 / 服裝";
-  if (/(drink|food|medpen|medgun|hemozal|cruz|water)/.test(low)) return "醫療 / 補給";
-  if (/(multitool|tractor|mining|salvage|gadget)/.test(low)) return "工具";
-  if (/(ore|gem|box|cargo|scu)/.test(low)) return "資源 / 容器";
-  return "其他";
-}
-
-export function mapOfficialCategory(type, subType, fallbackClass) {
-  const t = String(type || "").toLowerCase();
-  const st = String(subType || "").toLowerCase();
-  if (t === "weaponpersonal") {
-    if (/(gadget|utility|salvage|mining)/.test(st)) return "工具";
-    return "個人武器";
-  }
-  if (t === "weaponattachment" || t === "ammobox" || t === "magazine" || t === "missile") return "配件 / 彈藥";
-  if (t.startsWith("char_armor") || t.startsWith("char_clothing") || t.includes("undersuit")) return "裝甲 / 服裝";
-  if (t === "food" || t === "drink" || t === "medical" || t === "fps_consumable") return "醫療 / 補給";
-  if (t === "weapongun" || t === "turret" || t === "turretbase" || t === "bomblauncher" || t === "missilelauncher") return "艦船武器";
-  if (t === "shield" || t === "powerplant" || t === "cooler" || t === "quantumdrive" || t === "radar" || t === "jumpdrive") return "艦船組件";
-  if (t === "miningmodifier" || t === "weaponmining" || t === "salvagehead" || t === "salvagemodifier" || t === "tractorbeam") return "工業 / 採礦工具";
-  if (t === "cargo" || t === "commodity" || t === "container") return "資源 / 容器";
-  if (type && type !== "UNDEFINED") return type;
-  return categorizeItemFallback(fallbackClass);
 }
 
 function cleanContractTitle(raw) {
@@ -125,16 +70,6 @@ function mapShardToRegion(shard) {
   return "其他區域";
 }
 
-function prettyItemName(cls) {
-  if (!cls) return "";
-  return cls
-    .replace(/_/g, " ")
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((p) => p[0].toUpperCase() + p.slice(1))
-    .join(" ");
-}
-
 export async function parseSingleLogFile(file, locIndex = null) {
   const text = await file.text();
   const lines = text.split(/\r?\n/);
@@ -147,10 +82,8 @@ export async function parseSingleLogFile(file, locIndex = null) {
   let characterName = "";
   let firstTs = "";
   let lastTs = "";
-  let currentLocation = "Unknown";
 
   const locationsSet = new Set();
-  const itemMap = new Map();
   const bpSeen = new Set();
   const blueprintHits = [];
   const contracts = [];
@@ -320,201 +253,10 @@ export async function parseSingleLogFile(file, locIndex = null) {
     if (line.includes("<RequestLocationInventory>")) {
       const m = RX_REQLOC.exec(line);
       if (m) {
-        currentLocation = m[1].trim();
-        if (currentLocation) locationsSet.add(currentLocation);
+        const loc = m[1].trim();
+        if (loc) locationsSet.add(loc);
       }
       continue;
-    }
-
-    if (line.includes("<AttachmentReceived>")) {
-      const m = RX_ATTACH.exec(line);
-      if (m) {
-        const itemClass = m[3].trim();
-        const entityId = m[4].trim();
-        const port = m[6].trim();
-        if (itemClass && !IGNORED_CLASSES.has(itemClass.toLowerCase())) {
-          const key = entityId || `eq_${itemClass}`;
-          itemMap.set(key, {
-            entityId: key,
-            itemClass,
-            displayName: prettyItemName(itemClass),
-            category: categorizeItemFallback(itemClass),
-            lastLocationCode: "Equipped",
-            containerId: port,
-            sourceType: "裝備載入",
-            lastSeenUtc: ts || lastTs,
-            sourceFile: file.name,
-            branch,
-            status: "active",
-            statusReason: ""
-          });
-        }
-      }
-      continue;
-    }
-
-    if (line.includes("<Inventory Drop From Container>")) {
-      const m = RX_DROPFROM.exec(line);
-      if (m) {
-        const droppedId = m[1].trim();
-        const existing = itemMap.get(droppedId);
-        if (existing) {
-          existing.status = "dropped";
-          existing.statusReason = "已丟棄至地面";
-          existing.lastSeenUtc = ts || lastTs;
-        } else {
-          itemMap.set(droppedId, {
-            entityId: droppedId,
-            itemClass: "",
-            displayName: "",
-            category: "",
-            lastLocationCode: "Unknown",
-            containerId: "",
-            sourceType: "丟棄",
-            lastSeenUtc: ts || lastTs,
-            sourceFile: file.name,
-            branch,
-            status: "dropped",
-            statusReason: "已丟棄至地面"
-          });
-        }
-      }
-      continue;
-    }
-
-    if (line.includes("<Adding non kept item")) {
-      const m = RX_CORPSE.exec(line);
-      if (m) {
-        const fullEntity = m[1].trim();
-        const itemClass = m[2].trim();
-        if (itemClass && !IGNORED_CLASSES.has(itemClass.toLowerCase())) {
-          let numId = fullEntity;
-          const lastUs = fullEntity.lastIndexOf("_");
-          if (lastUs > 0 && /^\d+$/.test(fullEntity.slice(lastUs + 1))) {
-            numId = fullEntity.slice(lastUs + 1);
-          }
-          const key = itemMap.has(numId) ? numId : fullEntity;
-          const prev = itemMap.get(key);
-          if (prev) {
-            prev.status = "corpse_lost";
-            prev.statusReason = "死亡時未保留（疑似遺落）";
-            prev.lastSeenUtc = ts || lastTs;
-          } else {
-            itemMap.set(key, {
-              entityId: key,
-              itemClass,
-              displayName: prettyItemName(itemClass),
-              category: categorizeItemFallback(itemClass),
-              lastLocationCode: currentLocation || "Unknown",
-              containerId: "Corpse",
-              sourceType: "死亡遺落",
-              lastSeenUtc: ts || lastTs,
-              sourceFile: file.name,
-              branch,
-              status: "corpse_lost",
-              statusReason: "死亡時未保留（疑似遺落）"
-            });
-          }
-        }
-      }
-      continue;
-    }
-
-    if (line.includes("<EquipItem>")) {
-      const m = RX_EQUIP.exec(line);
-      if (m) {
-        const oldKey = `${m[2].trim()}@${m[1].trim()}`;
-        const oldRec = itemMap.get(oldKey);
-        if (oldRec) {
-          oldRec.status = "moved_out";
-          oldRec.statusReason = "已裝備至身上";
-          oldRec.lastSeenUtc = ts || lastTs;
-        }
-      }
-      continue;
-    }
-
-    if (line.includes("<Add Inventory Management Move>") && !line.includes("ItemClass[]")) {
-      const m = RX_MOVE.exec(line);
-      if (m) {
-        const moveType = m[1].trim();
-        const srcInv = m[2].trim();
-        const dstInv = m[3].trim();
-        const itemClass = m[4].trim();
-        const storedEntity = m[5].trim();
-        if (itemClass && itemClass.toLowerCase() !== "null" && !IGNORED_CLASSES.has(itemClass.toLowerCase())) {
-          const nowTs = ts || lastTs;
-          const locCode = currentLocation || "Unknown";
-
-          if (moveType.toLowerCase() === "drop") {
-            const srcKey = storedEntity !== "NULL" && storedEntity ? storedEntity : `${itemClass}@${srcInv}`;
-            const rec = itemMap.get(srcKey);
-            if (rec) {
-              rec.status = "dropped";
-              rec.statusReason = "已丟棄至地面";
-              rec.lastSeenUtc = nowTs;
-            }
-            continue;
-          }
-
-          if (
-            (moveType.toLowerCase() === "move" || moveType.toLowerCase() === "stack") &&
-            srcInv !== "INVALID" && dstInv !== "INVALID" && srcInv !== dstInv
-          ) {
-            const oldRec = itemMap.get(`${itemClass}@${srcInv}`);
-            if (oldRec) {
-              oldRec.status = "moved_out";
-              oldRec.statusReason = "已移至其他容器";
-              oldRec.lastSeenUtc = nowTs;
-            }
-          }
-
-          const container = dstInv !== "INVALID" && dstInv ? dstInv : srcInv;
-          const key = storedEntity !== "NULL" && storedEntity ? storedEntity : `${itemClass}@${container}`;
-          const isConsumed = moveType.toLowerCase() === "interaction" && isConsumableClass(itemClass);
-
-          itemMap.set(key, {
-            entityId: key,
-            itemClass,
-            displayName: prettyItemName(itemClass),
-            category: categorizeItemFallback(itemClass),
-            lastLocationCode: locCode,
-            containerId: container,
-            sourceType: `倉庫互動 (${moveType})`,
-            lastSeenUtc: nowTs,
-            sourceFile: file.name,
-            branch,
-            status: isConsumed ? "likely_consumed" : "active",
-            statusReason: isConsumed ? "消耗品互動（推測已使用）" : ""
-          });
-        }
-      }
-      continue;
-    }
-
-    if (line.includes("<Update Container Items Add New Item>")) {
-      const m = RX_ADDNEW.exec(line);
-      if (m) {
-        const itemClass = m[1].trim();
-        const srcInv = m[2].trim();
-        if (itemClass && !IGNORED_CLASSES.has(itemClass.toLowerCase())) {
-          const key = `${itemClass}@${srcInv}`;
-          itemMap.set(key, {
-            entityId: key,
-            itemClass,
-            displayName: prettyItemName(itemClass),
-            category: categorizeItemFallback(itemClass),
-            lastLocationCode: currentLocation || "Unknown",
-            containerId: srcInv,
-            sourceType: "容器新增",
-            lastSeenUtc: ts || lastTs,
-            sourceFile: file.name,
-            branch,
-            status: "active",
-            statusReason: ""
-          });
-        }
-      }
     }
   }
 
@@ -528,10 +270,6 @@ export async function parseSingleLogFile(file, locIndex = null) {
   }
 
   const effectiveDbVersion = extractMainVersion(dbVersion || branch || envSession);
-  const itemsArr = Array.from(itemMap.values());
-  for (const it of itemsArr) {
-    it.dbVersion = effectiveDbVersion;
-  }
 
   return {
     fileName: file.name,
@@ -554,7 +292,6 @@ export async function parseSingleLogFile(file, locIndex = null) {
       locationsVisited: Array.from(locationsSet)
     },
     blueprintHits,
-    items: itemsArr,
     contracts,
     shipCounts,
     systemCounts,
@@ -572,10 +309,9 @@ function formatLocalDateTime(dateObj) {
   return `${dateObj.getFullYear()}-${pad2(dateObj.getMonth() + 1)}-${pad2(dateObj.getDate())} ${pad2(dateObj.getHours())}:${pad2(dateObj.getMinutes())}`;
 }
 
-export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, overrides, syncStats = {}, locIndex = null) {
+export function buildDashboardData(fileEntries, blueprintCatalog, overrides, syncStats = {}, locIndex = null) {
   const sessionById = new Map();
   const bpByNorm = new Map();
-  const itemByEntity = new Map();
 
   let latestCharacter = "";
   let latestBranch = "";
@@ -628,14 +364,6 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       }
     }
 
-    for (const it of fe.items || []) {
-      if (!it || !it.entityId) continue;
-      const prev = itemByEntity.get(it.entityId);
-      if (!prev || it.lastSeenUtc >= prev.lastSeenUtc) {
-        itemByEntity.set(it.entityId, { ...it });
-      }
-    }
-
     if (!seenSessionsForCareer.has(sid)) {
       seenSessionsForCareer.add(sid);
       for (const c of fe.contracts || []) allContracts.push(c);
@@ -661,181 +389,7 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
     }
   }
 
-  // Latest equipped file
-  let latestEquipFile = "";
-  let latestEquipTs = "";
-  for (const it of itemByEntity.values()) {
-    if (it.lastLocationCode === "Equipped" && it.status === "active" && it.lastSeenUtc > latestEquipTs) {
-      latestEquipTs = it.lastSeenUtc;
-      latestEquipFile = it.sourceFile;
-    }
-  }
-
-  const latestSessionEndMs = latestEndTs ? Date.parse(latestEndTs) : Date.now();
-  const itemCatMap = new Map();
-  if (itemCatalog && itemCatalog.items) {
-    for (const [k, v] of Object.entries(itemCatalog.items)) {
-      itemCatMap.set(k.toLowerCase(), v);
-    }
-  }
-
-  const dismissedItems = (overrides && overrides.dismissedItems) || {};
   const manualBlueprints = (overrides && overrides.manualBlueprints) || {};
-  const manualItems = (overrides && Array.isArray(overrides.manualItems)) ? overrides.manualItems : [];
-  const patchRules = (overrides && Array.isArray(overrides.patchRules)) ? overrides.patchRules : [];
-
-  // Determine active patch transition rule for latestBranch (if user answered the patch prompt)
-  const latestRule = patchRules.length > 0 ? patchRules[patchRules.length - 1] : null;
-  const activeMigrationRule =
-    latestRule && latestRule.action === "migrate" && latestRule.residenceCode ? latestRule : null;
-  const activeWipeRule =
-    latestRule && latestRule.action === "wipe" ? latestRule : null;
-
-  // Collect distinct Main Versions (e.g. 4.9.0, 4.10.0) present in logs, ordered chronologically
-  const dbVerSeen = new Map();
-  for (const s of sessionById.values()) {
-    const dv = extractMainVersion(s.dbVersion || s.branch);
-    if (dv) {
-      const prevEnd = dbVerSeen.get(dv) || "";
-      if (!prevEnd || (s.endUtc && s.endUtc > prevEnd)) dbVerSeen.set(dv, s.endUtc || "");
-    }
-  }
-  const distinctDbVersions = Array.from(dbVerSeen.entries())
-    .sort((a, b) => String(a[1]).localeCompare(String(b[1])))
-    .map((e) => e[0]);
-
-  // Lifecycle filtering & grouping by (itemClass + location + status)
-  const groupMap = new Map();
-  for (const it of itemByEntity.values()) {
-    if (!it.itemClass) continue;
-    if (it.status === "dropped" || it.status === "moved_out") continue;
-
-    let status = it.status || "active";
-    let statusReason = it.statusReason || "";
-    let locCode = it.lastLocationCode || "Unknown";
-    let sourceType = it.sourceType;
-
-    const itemDbVer = extractMainVersion(it.dbVersion || it.branch || "");
-    const isOlderPatch = Boolean(latestDbVersion && itemDbVer && itemDbVer.toLowerCase() !== latestDbVersion.toLowerCase());
-
-    // Patch Transition Rule handling for older-patch items
-    if (isOlderPatch) {
-      if (activeWipeRule) {
-        continue;
-      }
-      if (activeMigrationRule) {
-        if (isConsumableClass(it.itemClass) || status === "likely_consumed" || status === "corpse_lost") {
-          continue;
-        }
-        locCode = activeMigrationRule.residenceCode;
-        status = "active";
-        statusReason = "";
-        sourceType = `改版遷移 (${itemDbVer} → ${latestDbVersion})`;
-      } else {
-        if (status === "active" && locCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
-          continue;
-        }
-        if (status === "active") {
-          status = "old_version";
-          statusReason = `舊版本紀錄 (${itemDbVer})`;
-        }
-      }
-    } else {
-      if (status === "active" && locCode === "Equipped" && latestEquipFile && it.sourceFile !== latestEquipFile) {
-        continue;
-      }
-    }
-
-    if (status === "active" && isConsumableClass(it.itemClass)) {
-      const seenMs = Date.parse(it.lastSeenUtc);
-      if (!isNaN(seenMs) && latestSessionEndMs - seenMs > 24 * 3600 * 1000) {
-        status = "likely_consumed";
-        statusReason = "消耗品超過 24 小時未再出現";
-      }
-    }
-
-    const likelyGone = status !== "active";
-    const bucket = likelyGone ? status : "active";
-    const gKey = `${it.itemClass.toLowerCase()}|${locCode.toLowerCase()}|${bucket}`;
-
-    const existing = groupMap.get(gKey);
-    if (existing) {
-      existing.count++;
-      if (it.lastSeenUtc > existing.lastSeenUtc) {
-        existing.lastSeenUtc = it.lastSeenUtc;
-        existing.sourceType = sourceType;
-        existing.sourceFile = it.sourceFile;
-      }
-    } else {
-      const official = itemCatMap.get(it.itemClass.toLowerCase());
-      groupMap.set(gKey, {
-        entityId: gKey,
-        itemClass: it.itemClass,
-        displayName: (official && official.name) || it.displayName || prettyItemName(it.itemClass),
-        itemUuid: (official && official.uuid) || "",
-        category: official ? mapOfficialCategory(official.type, official.subType, it.itemClass) : (it.category || categorizeItemFallback(it.itemClass)),
-        lastLocationCode: locCode,
-        lastLocationName: prettyLocation(locCode),
-        sourceType,
-        lastSeenUtc: it.lastSeenUtc,
-        sourceFile: it.sourceFile,
-        count: 1,
-        status,
-        statusReason,
-        likelyGone,
-        isManual: false
-      });
-    }
-  }
-
-  // Merge user's manually added items (e.g., ship components not logged in Game.log)
-  for (const mi of manualItems) {
-    if (!mi || !mi.id) continue;
-    const miVer = extractMainVersion(mi.dbVersion || mi.branch || "");
-    const isOlderManual = Boolean(latestDbVersion && miVer && miVer.toLowerCase() !== latestDbVersion.toLowerCase());
-    if (isOlderManual && activeWipeRule) continue;
-
-    let locCode = mi.locationCode || "Unknown";
-    let srcType = "手動新增";
-    if (isOlderManual && activeMigrationRule) {
-      locCode = activeMigrationRule.residenceCode;
-      srcType = `手動新增 (已遷移)`;
-    }
-
-    const gKey = `manual|${mi.id}`;
-    groupMap.set(gKey, {
-      entityId: gKey,
-      manualId: mi.id,
-      itemClass: mi.itemClass || mi.displayName || "custom",
-      displayName: mi.displayName || mi.itemClass || "未命名物品",
-      itemUuid: mi.itemUuid || "",
-      category: mi.category || "艦船組件",
-      lastLocationCode: locCode,
-      lastLocationName: prettyLocation(locCode),
-      sourceType: srcType,
-      lastSeenUtc: mi.addedUtc || new Date().toISOString(),
-      sourceFile: "manual",
-      count: Math.max(1, Number(mi.count) || 1),
-      status: "active",
-      statusReason: "",
-      likelyGone: false,
-      isManual: true
-    });
-  }
-
-  const finalItems = [];
-  let activeCount = 0;
-  let likelyGoneCount = 0;
-  let dismissedCount = 0;
-  for (const [gKey, g] of groupMap.entries()) {
-    if (dismissedItems[gKey] && g.lastSeenUtc <= dismissedItems[gKey]) {
-      dismissedCount++;
-      continue;
-    }
-    if (g.likelyGone) likelyGoneCount++;
-    else activeCount++;
-    finalItems.push(g);
-  }
 
   // Merge Blueprints
   const mergedBp = [];
@@ -1080,30 +634,18 @@ export function buildDashboardData(fileEntries, blueprintCatalog, itemCatalog, o
       changelist: latestChangelist,
       dbVersion: latestDbVersion || latestBranch,
       versionKey,
-      distinctDbVersions,
-      activePatchRule: latestRule,
       lastSyncUtc: syncStats.lastSyncUtc || new Date().toISOString(),
       totalFiles: syncStats.totalFiles != null ? syncStats.totalFiles : fileEntries.length,
       skippedFiles: syncStats.skippedFiles || 0,
       newlyParsedFiles: syncStats.newlyParsedFiles || 0,
       catalog: blueprintCatalog
         ? { versionKey: blueprintCatalog.versionKey, fetchedUtc: blueprintCatalog.fetchedUtc, sourceName: blueprintCatalog.sourceName, count: blueprintCatalog.count }
-        : { versionKey: "", fetchedUtc: "", sourceName: "尚未載入", count: 0 },
-      itemCatalog: itemCatalog
-        ? { versionKey: itemCatalog.versionKey, fetchedUtc: itemCatalog.fetchedUtc, sourceName: itemCatalog.sourceName, count: itemCatalog.count }
         : { versionKey: "", fetchedUtc: "", sourceName: "尚未載入", count: 0 }
     },
     blueprints: {
       totalCount: mergedBp.length,
       foundCount: mergedBp.filter((b) => b.found).length,
       list: mergedBp
-    },
-    items: {
-      totalCount: activeCount,
-      activeCount,
-      likelyGoneCount,
-      dismissedCount,
-      list: finalItems
     },
     contracts: {
       acceptedCount,

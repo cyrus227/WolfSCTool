@@ -9,11 +9,11 @@
  *   const sessions = await window.WolfScBridge.getSessions(); // 全部 session（淨化後）
  *   const blackbox = await window.WolfScBridge.getBlackBox();          // 黑盒子事件清單
  *   const record = await window.WolfScBridge.getBlackBoxRecord(id);    // 單筆黑盒子紀錄（samples + events）
- *   await window.WolfScBridge.pushSummary({                   // 回傳藍圖/追蹤物品摘要給 MFD 顯示
- *     blueprintsObtained, blueprintsTotal, trackedItems,
+ *   await window.WolfScBridge.pushSummary({                   // 回傳藍圖/合約摘要給 MFD 顯示
+ *     blueprintsObtained, blueprintsTotal,
  *     contractsAccepted, contractsCompleted, contractsFailed,
  *     estimatedIncomeAuec, playtimeHours,
- *     blueprintNames: [...], trackedItemNames: [...],
+ *     blueprintNames: [...], contractBlueprintDrops: [...],
  *   });
  *
  * 設定來源：

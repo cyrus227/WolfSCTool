@@ -1,7 +1,6 @@
 import { db } from "./db.js";
-import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData, mapOfficialCategory, extractMainVersion } from "./parser.js";
+import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
-import { PRIMARY_RESIDENCES, COMMON_STORAGE_LOCATIONS, prettyLocation } from "./locations.js";
 import { readLocalizationFromDirHandle, readLocalizationFromFileList, buildLocalizationIndex } from "./localization.js";
 import { startVersionWatcher } from "./version-check.js";
 
@@ -14,16 +13,10 @@ let lastBackupCount = -1;
 
 let overrides = {
   manualBlueprints: {},
-  dismissedItems: {},
-  manualItems: [],
-  lastKnownBranch: "",
-  patchRules: [],
   contractRewards: {}
 };
-let selectedCatalogItem = null;
 let cachedFileEntries = [];
 let bpCatalog = null;
-let itemCatalog = null;
 let contractRewardsCatalog = null;
 let locIndex = null;
 let currentLocSig = "";
@@ -33,10 +26,6 @@ let globalSearch = "";
 let bpStatusFilter = "all";
 let bpCategoryFilter = "all";
 let bpVisibleLimit = 200;
-let itemLocationFilter = "all";
-let itemCategoryFilter = "all";
-let showLikelyGone = false;
-let itemVisibleLimit = 200;
 let contractsVisibleLimit = 100;
 
 const $ = (id) => document.getElementById(id);
@@ -76,7 +65,7 @@ async function saveOverrides() {
 }
 
 function rebuildAndRender(syncStats) {
-  DATA = buildDashboardData(cachedFileEntries, bpCatalog, itemCatalog, overrides, syncStats || {}, locIndex);
+  DATA = buildDashboardData(cachedFileEntries, bpCatalog, overrides, syncStats || {}, locIndex);
   renderAll();
 }
 
@@ -229,12 +218,11 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
     if (liveDesc) lastGameLogSig = `${liveDesc.file.size}_${liveDesc.file.lastModified}`;
     lastBackupCount = fileDescriptors.length;
 
-    // Detect versionKey and ensure catalogs cached for that version
-    const tmpDash = buildDashboardData(cachedFileEntries, bpCatalog, itemCatalog, overrides, {});
+    // Detect versionKey and ensure blueprint catalog cached for that version
+    const tmpDash = buildDashboardData(cachedFileEntries, bpCatalog, overrides, {});
     const vKey = tmpDash.meta.versionKey;
     const catRes = await loadOrFetchCatalogs(vKey, forceCatalogs);
     bpCatalog = catRes.bpCatalog;
-    itemCatalog = catRes.itemCatalog;
 
     const stats = {
       lastSyncUtc: new Date().toISOString(),
@@ -245,16 +233,13 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
     await db.saveMeta("lastSyncStats", stats);
     rebuildAndRender(stats);
 
-    // Check if a new game patch (Branch) was detected!
-    await checkPatchTransitionPrompt();
-
     const sec = ((performance.now() - t0) / 1000).toFixed(2);
     const locNote = locIndex && locIndex.mappedContracts > 0
       ? `｜🌐 語言包 ${locIndex.lang}（對照 ${locIndex.mappedContracts} 任務）`
       : "";
     if (!silent || newlyParsed > 0) {
       showToast(
-        `同步完成（${sec} 秒）：共 ${total} 份 log（略過 ${skipped} 份舊備份、解析 ${newlyParsed} 份）｜藍圖目錄 ${bpCatalog ? bpCatalog.count : 0} 筆｜物品表 ${itemCatalog ? itemCatalog.count : 0} 筆${locNote}`,
+        `同步完成（${sec} 秒）：共 ${total} 份 log（略過 ${skipped} 份舊備份、解析 ${newlyParsed} 份）｜藍圖目錄 ${bpCatalog ? bpCatalog.count : 0} 筆${locNote}`,
         "ok"
       );
     }
@@ -392,16 +377,6 @@ function renderHeaderAndKpi() {
   const catMeta = m.catalog || {};
   $("bp-catalog-info").textContent = `目錄來源：${catMeta.sourceName || "尚未載入"} · 快取版本：${catMeta.versionKey || "--"} · 更新時間：${formatIsoToLocal(catMeta.fetchedUtc)}`;
 
-  const itemCatMeta = m.itemCatalog || {};
-  $("item-catalog-info").textContent = `名稱對照表：${itemCatMeta.count || 0} 筆（版本：${itemCatMeta.versionKey || "--"}）· 僅追蹤曾裝備或互動過的物品`;
-
-  const activeOnly = DATA.items.list.filter((x) => !x.likelyGone);
-  const locSet = new Set(activeOnly.map((x) => x.lastLocationCode));
-  $("kpi-items-count").textContent = DATA.items.activeCount;
-  $("kpi-items-locs").textContent = `分佈於 ${locSet.size} 個地點（另有 ${DATA.items.likelyGoneCount} 組疑似消耗/遺落）`;
-  $("tab-badge-items").textContent = DATA.items.activeCount;
-  $("toggle-likely-gone-text").textContent = `顯示疑似已遺失 / 消耗 (${DATA.items.likelyGoneCount})`;
-
   const pt = DATA.playtime;
   $("kpi-play-hours").textContent = pt.totalHours;
   $("kpi-play-sessions").textContent = `共 ${pt.sessionCount} 場次`;
@@ -410,14 +385,6 @@ function renderHeaderAndKpi() {
 
   if (DATA.contracts) {
     $("tab-badge-contracts").textContent = DATA.contracts.completedCount;
-  }
-
-  const restoreBtn = $("btn-restore-items");
-  if (DATA.items.dismissedCount > 0) {
-    restoreBtn.textContent = `還原已刪除項目 (${DATA.items.dismissedCount})`;
-    restoreBtn.classList.remove("hidden");
-  } else {
-    restoreBtn.classList.add("hidden");
   }
 }
 
@@ -428,46 +395,6 @@ function populateFilterSelects() {
     bpCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
   bpSel.value = bpCats.includes(bpCategoryFilter) ? bpCategoryFilter : "all";
   bpCategoryFilter = bpSel.value;
-
-  const pool = DATA.items.list.filter((x) => showLikelyGone || !x.likelyGone);
-  const locCounts = new Map();
-  for (const it of pool) {
-    const code = it.lastLocationCode || "Unknown";
-    const cur = locCounts.get(code) || { code, name: it.lastLocationName || code, count: 0 };
-    cur.count++;
-    locCounts.set(code, cur);
-  }
-  const locs = Array.from(locCounts.values()).sort((a, b) => b.count - a.count);
-
-  const locSel = $("item-location-select");
-  locSel.innerHTML = `<option value="all">全部地點 (${locs.length})</option>` +
-    locs.map((l) => `<option value="${escapeHtml(l.code)}">${escapeHtml(l.name)} (${l.count})</option>`).join("");
-  locSel.value = locCounts.has(itemLocationFilter) ? itemLocationFilter : "all";
-  itemLocationFilter = locSel.value;
-
-  const chipBar = $("item-location-chips");
-  chipBar.innerHTML =
-    `<button class="loc-chip ${itemLocationFilter === "all" ? "active" : ""}" data-loc="all">全部地點 <span class="cnt">${pool.length}</span></button>` +
-    locs.slice(0, 10).map((l) =>
-      `<button class="loc-chip ${itemLocationFilter === l.code ? "active" : ""}" data-loc="${escapeHtml(l.code)}" title="${escapeHtml(l.code)}">${escapeHtml(l.name)} <span class="cnt">${l.count}</span></button>`
-    ).join("");
-
-  chipBar.querySelectorAll(".loc-chip").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      itemLocationFilter = btn.dataset.loc;
-      $("item-location-select").value = itemLocationFilter;
-      itemVisibleLimit = 200;
-      populateFilterSelects();
-      renderItems();
-    });
-  });
-
-  const itemCats = Array.from(new Set(DATA.items.list.map((i) => i.category || "其他"))).sort();
-  const icSel = $("item-category-select");
-  icSel.innerHTML = `<option value="all">全部類型</option>` +
-    itemCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
-  icSel.value = itemCats.includes(itemCategoryFilter) ? itemCategoryFilter : "all";
-  itemCategoryFilter = icSel.value;
 }
 
 function renderBlueprints() {
@@ -532,70 +459,6 @@ function renderBlueprints() {
     $("bp-more").addEventListener("click", () => { bpVisibleLimit += 200; renderBlueprints(); });
   } else {
     footer.innerHTML = `<span>共 ${filtered.length} 筆結果</span>`;
-  }
-}
-
-function renderItems() {
-  const q = globalSearch.trim().toLowerCase();
-  const filtered = DATA.items.list.filter((it) => {
-    if (!showLikelyGone && it.likelyGone) return false;
-    if (itemLocationFilter !== "all" && it.lastLocationCode !== itemLocationFilter) return false;
-    if (itemCategoryFilter !== "all" && (it.category || "其他") !== itemCategoryFilter) return false;
-    if (q && !`${it.displayName} ${it.itemClass} ${it.lastLocationName} ${it.lastLocationCode} ${it.category} ${it.statusReason || ""}`.toLowerCase().includes(q)) return false;
-    return true;
-  });
-
-  filtered.sort((a, b) => (Boolean(a.likelyGone) !== Boolean(b.likelyGone) ? (a.likelyGone ? 1 : -1) : String(b.lastSeenUtc || "").localeCompare(String(a.lastSeenUtc || ""))));
-  $("item-filter-count").textContent = `篩選結果：${filtered.length} 組`;
-
-  const slice = filtered.slice(0, itemVisibleLimit);
-  const tbody = $("items-tbody");
-
-  if (slice.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:28px;">沒有符合條件的物品</td></tr>`;
-  } else {
-    tbody.innerHTML = slice.map((it) => {
-      const locClass = it.lastLocationCode === "Equipped" ? "pill-indigo" : "pill-muted";
-      const cstoneBtn = it.itemUuid
-        ? `<a class="cstone-link" href="https://finder.cstone.space/Search/${encodeURIComponent(it.itemUuid)}" target="_blank" rel="noopener noreferrer" title="在 Cornerstone Item Finder 開啟">cstone ↗</a>`
-        : "";
-      const qtyBadge = it.count > 1 ? `<span class="qty-badge">× ${it.count}</span>` : "";
-      const goneBadge = it.likelyGone && it.statusReason ? `<span class="pill pill-amber" style="margin-top:4px;">${escapeHtml(it.statusReason)}</span>` : "";
-      return `<tr class="${it.likelyGone ? "row-gone" : ""}">
-        <td>
-          <div class="name-row"><strong>${escapeHtml(it.displayName)}</strong>${qtyBadge}${cstoneBtn}</div>
-          <span class="sub-code">${escapeHtml(it.itemClass)}</span>
-          ${goneBadge}
-        </td>
-        <td><span class="pill pill-muted">${escapeHtml(it.category || "其他")}</span></td>
-        <td><span class="pill ${locClass}" title="${escapeHtml(it.lastLocationCode)}">${escapeHtml(it.lastLocationName)}</span></td>
-        <td class="mono">${escapeHtml(it.sourceType)}</td>
-        <td class="mono">${formatIsoToLocal(it.lastSeenUtc)}</td>
-        <td><button class="btn-danger-ghost btn-dismiss" data-eid="${escapeHtml(it.entityId)}">刪除</button></td>
-      </tr>`;
-    }).join("");
-  }
-
-  tbody.querySelectorAll(".btn-dismiss").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const eid = btn.dataset.eid;
-      if (eid.startsWith("manual|")) {
-        const mid = eid.slice(7);
-        overrides.manualItems = (overrides.manualItems || []).filter((x) => x.id !== mid);
-      } else {
-        overrides.dismissedItems[eid] = new Date().toISOString();
-      }
-      await saveOverrides();
-      rebuildAndRender(await db.getMeta("lastSyncStats"));
-    });
-  });
-
-  const footer = $("items-footer");
-  if (filtered.length > slice.length) {
-    footer.innerHTML = `<span>顯示 ${slice.length} / ${filtered.length} 組</span><button id="items-more" class="btn btn-secondary btn-sm">載入更多</button>`;
-    $("items-more").addEventListener("click", () => { itemVisibleLimit += 200; renderItems(); });
-  } else {
-    footer.innerHTML = `<span>共 ${filtered.length} 組物品</span>`;
   }
 }
 
@@ -876,7 +739,6 @@ function renderAll() {
   renderHeaderAndKpi();
   populateFilterSelects();
   renderBlueprints();
-  renderItems();
   renderContracts();
   renderCareer();
   renderPlaytime();
@@ -904,7 +766,6 @@ function broadcastWolfMfdSummary() {
       detail: {
         blueprintsObtained: DATA.blueprints?.foundCount ?? null,
         blueprintsTotal: DATA.blueprints?.totalCount ?? null,
-        trackedItems: DATA.items?.activeCount ?? null,
         contractsAccepted: ct.acceptedCount ?? null,
         contractsCompleted: ct.completedCount ?? null,
         contractsFailed: ct.failedCount ?? null,
@@ -922,8 +783,6 @@ function broadcastWolfMfdSummary() {
           return [...byContract.entries()].slice(0, 200)
             .map(([contract, blueprints]) => ({ contract, blueprints: blueprints.slice(0, 50) }));
         })(),
-        trackedItemNames: (DATA.items?.list || []).filter((x) => !x.likelyGone)
-          .map((x) => x.displayName || x.itemClass || "").filter(Boolean).slice(0, 200),
       },
     }));
   } catch (e) { /* 橋接摘要失敗不影響儀表板 */ }
@@ -954,10 +813,8 @@ $("contracts-history-header")?.addEventListener("click", () => {
 $("global-search").addEventListener("input", (e) => {
   globalSearch = e.target.value;
   bpVisibleLimit = 200;
-  itemVisibleLimit = 200;
   contractsVisibleLimit = 100;
   renderBlueprints();
-  renderItems();
   renderContracts();
 });
 
@@ -971,9 +828,6 @@ $("bp-status-pills").querySelectorAll(".filter-pill").forEach((p) => {
 });
 
 $("bp-category-select").addEventListener("change", (e) => { bpCategoryFilter = e.target.value; bpVisibleLimit = 200; renderBlueprints(); });
-$("item-location-select").addEventListener("change", (e) => { itemLocationFilter = e.target.value; itemVisibleLimit = 200; populateFilterSelects(); renderItems(); });
-$("item-category-select").addEventListener("change", (e) => { itemCategoryFilter = e.target.value; itemVisibleLimit = 200; renderItems(); });
-$("toggle-likely-gone").addEventListener("change", (e) => { showLikelyGone = e.target.checked; itemVisibleLimit = 200; populateFilterSelects(); renderItems(); });
 
 $("btn-connect").addEventListener("click", () => connectDirectory(Boolean(dirHandle && $("btn-sync").classList.contains("hidden") === false)));
 $("btn-banner-action").addEventListener("click", () => connectDirectory(false));
@@ -1009,13 +863,12 @@ $("dir-fallback-input").addEventListener("change", async (e) => {
 });
 
 $("btn-force-catalogs").addEventListener("click", async () => {
-  showToast("正在重新抓取最新藍圖與物品目錄...", "warn");
+  showToast("正在重新抓取最新藍圖目錄...", "warn");
   const vKey = DATA?.meta?.versionKey || "latest";
   const res = await loadOrFetchCatalogs(vKey, true);
   bpCatalog = res.bpCatalog;
-  itemCatalog = res.itemCatalog;
   rebuildAndRender(await db.getMeta("lastSyncStats"));
-  showToast(`目錄已更新：藍圖 ${bpCatalog?.count || 0} 筆、物品表 ${itemCatalog?.count || 0} 筆`, "ok");
+  showToast(`藍圖目錄已更新：共 ${bpCatalog?.count || 0} 筆`, "ok");
 });
 
 $("btn-import-bp").addEventListener("click", () => $("file-import-bp").click());
@@ -1031,268 +884,6 @@ $("file-import-bp").addEventListener("change", async (e) => {
   } finally { e.target.value = ""; }
 });
 
-$("btn-restore-items").addEventListener("click", async () => {
-  overrides.dismissedItems = {};
-  await saveOverrides();
-  rebuildAndRender(await db.getMeta("lastSyncStats"));
-  showToast("已還原所有隱藏的物品紀錄。", "ok");
-});
-
-// ---------- Patch Transition Modal (Primary Residence / Full Wipe) ----------
-function populatePrimaryResidenceDropdown(selectEl) {
-  selectEl.innerHTML = PRIMARY_RESIDENCES
-    .map((r) => `<option value="${escapeHtml(r.code)}">${escapeHtml(r.label)}</option>`)
-    .join("");
-}
-
-function populateLocationDropdown(selectEl) {
-  const seen = new Set();
-  const opts = [];
-  for (const r of COMMON_STORAGE_LOCATIONS) {
-    seen.add(r.code.toLowerCase());
-    opts.push({ code: r.code, label: r.label });
-  }
-  if (DATA && DATA.items && DATA.items.list) {
-    for (const it of DATA.items.list) {
-      const c = it.lastLocationCode;
-      if (!c || c === "Equipped" || c === "Unknown" || c === "INVALID_LOCATION_ID") continue;
-      if (!seen.has(c.toLowerCase())) {
-        seen.add(c.toLowerCase());
-        opts.push({ code: c, label: prettyLocation(c) });
-      }
-    }
-  }
-  selectEl.innerHTML = opts.map((o) => `<option value="${escapeHtml(o.code)}">${escapeHtml(o.label)}</option>`).join("");
-}
-
-function compareSemVer(a, b) {
-  const pa = String(a || "").split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || "").split(".").map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i++) {
-    const da = pa[i] || 0;
-    const db = pb[i] || 0;
-    if (da !== db) return da - db;
-  }
-  return 0;
-}
-
-function getEffectiveMainVersion() {
-  const m = DATA?.meta;
-  if (!m) return "";
-  const cl = String(m.changelist || "").trim();
-  const catVer = String(contractRewardsCatalog?.version || "");
-  const cands = [];
-  if (cl && catVer && catVer.includes(cl)) {
-    const v = extractMainVersion(catVer);
-    if (v) cands.push(v);
-  }
-  const curDb = extractMainVersion(m.dbVersion || "");
-  if (curDb) cands.push(curDb);
-  for (const v of (m.distinctDbVersions || [])) {
-    const mv = extractMainVersion(v);
-    if (mv) cands.push(mv);
-  }
-  const br = extractMainVersion(m.branch || "");
-  if (br) cands.push(br);
-  if (!cands.length) return "";
-  cands.sort((a, b) => compareSemVer(b, a));
-  return cands[0];
-}
-
-function openPatchModal(isAuto = false) {
-  const newVer = getEffectiveMainVersion() || "最新版本";
-  const vers = (DATA?.meta?.distinctDbVersions || []).map(extractMainVersion).filter(Boolean).sort(compareSemVer);
-  const prevVer = extractMainVersion(overrides.lastKnownBranch) || (vers.length >= 2 ? vers[vers.length - 2] : "舊版本");
-  $("patch-modal-title").textContent = isAuto
-    ? `偵測到新遊戲版本：${newVer}`
-    : `改版遷移 / 清檔設定（目前版本：${newVer}）`;
-  $("patch-modal-desc").textContent = prevVer && prevVer !== newVer
-    ? `偵測到遊戲主版本由 ${prevVer} 更新至 ${newVer}。請選擇本次改版是否更換主居住地（LTP 遷移）或為完全清檔（Full Wipe）？（所有藍圖紀錄皆會完整保留）`
-    : `選擇將所有舊版本有效物品遷移至新的主居住地，或執行 Full Wipe 移除舊版物品（所有藍圖紀錄皆會完整保留）。`;
-
-  populatePrimaryResidenceDropdown($("patch-residence-select"));
-  const lastRule = (overrides.patchRules || []).slice(-1)[0];
-  if (lastRule && lastRule.residenceCode && PRIMARY_RESIDENCES.some((r) => r.code === lastRule.residenceCode)) {
-    $("patch-residence-select").value = lastRule.residenceCode;
-  }
-
-  document.querySelectorAll('input[name="patch-action"]').forEach((r) => {
-    r.checked = r.value === "migrate";
-  });
-  $("patch-residence-wrap").classList.remove("hidden");
-  $("modal-patch").classList.remove("hidden");
-}
-
-function closePatchModal() {
-  $("modal-patch").classList.add("hidden");
-}
-
-async function checkPatchTransitionPrompt() {
-  const curVer = getEffectiveMainVersion();
-  if (!curVer) return;
-
-  const knownVer = extractMainVersion(overrides.lastKnownBranch || "");
-  const vers = (DATA?.meta?.distinctDbVersions || []).map(extractMainVersion).filter(Boolean);
-  const hasRuleForCur = (overrides.patchRules || []).some(
-    (r) => extractMainVersion(r.toBranch || "").toLowerCase() === curVer.toLowerCase()
-  );
-
-  // Trigger automatically ONLY when main version strictly INCREASES (never on backwards fallback to sc-alpha-4.10.0)
-  if (knownVer && compareSemVer(curVer, knownVer) > 0) {
-    openPatchModal(true);
-    return;
-  }
-  if (!knownVer) {
-    if (vers.length >= 2 && !hasRuleForCur) {
-      openPatchModal(true);
-    } else {
-      overrides.lastKnownBranch = curVer;
-      await saveOverrides();
-    }
-  } else if (compareSemVer(curVer, knownVer) === 0 && overrides.lastKnownBranch !== curVer) {
-    overrides.lastKnownBranch = curVer;
-    await saveOverrides();
-  }
-}
-
-document.querySelectorAll('input[name="patch-action"]').forEach((r) => {
-  r.addEventListener("change", () => {
-    const val = document.querySelector('input[name="patch-action"]:checked')?.value;
-    $("patch-residence-wrap").classList.toggle("hidden", val !== "migrate");
-  });
-});
-
-$("btn-patch-modal").addEventListener("click", () => openPatchModal(false));
-$("btn-close-patch").addEventListener("click", closePatchModal);
-$("btn-patch-cancel").addEventListener("click", closePatchModal);
-$("btn-patch-apply").addEventListener("click", async () => {
-  const action = document.querySelector('input[name="patch-action"]:checked')?.value || "ignore";
-  const residenceCode = $("patch-residence-select").value;
-  const curVer = getEffectiveMainVersion() || DATA?.meta?.dbVersion || DATA?.meta?.branch || "latest";
-  const prevVer = overrides.lastKnownBranch || "";
-
-  overrides.patchRules = overrides.patchRules || [];
-  overrides.patchRules.push({
-    id: String(Date.now()),
-    fromBranch: prevVer,
-    toBranch: curVer,
-    action,
-    residenceCode: action === "migrate" ? residenceCode : "",
-    appliedAtUtc: new Date().toISOString()
-  });
-  overrides.lastKnownBranch = curVer;
-  await saveOverrides();
-  closePatchModal();
-  rebuildAndRender(await db.getMeta("lastSyncStats"));
-
-  if (action === "migrate") {
-    showToast(`已完成 LTP 遷移：所有舊版有效物品已搬移至「${prettyLocation(residenceCode)}」，並清除舊版消耗品！`, "ok");
-  } else if (action === "wipe") {
-    showToast(`已完成 Full Wipe：已移除 ${curVer} 之前的所有物品紀錄，藍圖紀錄已完整保留！`, "ok");
-  } else {
-    showToast(`已記錄目前資料庫版本為 ${curVer}，物品列表維持原狀。`, "ok");
-  }
-});
-
-// ---------- Manual Add Item Modal (22,575 Official Items Autocomplete) ----------
-function openAddItemModal() {
-  selectedCatalogItem = null;
-  $("add-item-search").value = "";
-  $("add-item-qty").value = "1";
-  $("add-item-selected-info").textContent = "";
-  $("add-item-suggestions").classList.add("hidden");
-  populateLocationDropdown($("add-item-location"), true);
-  $("modal-add-item").classList.remove("hidden");
-  $("add-item-search").focus();
-}
-
-function closeAddItemModal() {
-  $("modal-add-item").classList.add("hidden");
-}
-
-$("btn-add-item").addEventListener("click", openAddItemModal);
-$("btn-close-add-item").addEventListener("click", closeAddItemModal);
-$("btn-add-item-cancel").addEventListener("click", closeAddItemModal);
-
-$("add-item-search").addEventListener("input", (e) => {
-  const q = e.target.value.trim().toLowerCase();
-  selectedCatalogItem = null;
-  $("add-item-selected-info").textContent = "";
-  const box = $("add-item-suggestions");
-  if (q.length < 2 || !itemCatalog || !itemCatalog.items) {
-    box.classList.add("hidden");
-    return;
-  }
-
-  const hits = [];
-  for (const [cls, info] of Object.entries(itemCatalog.items)) {
-    const name = info.name || "";
-    if (name.toLowerCase().includes(q) || cls.toLowerCase().includes(q)) {
-      hits.push({ cls, ...info });
-      if (hits.length >= 20) break;
-    }
-  }
-
-  if (hits.length === 0) {
-    box.classList.add("hidden");
-    return;
-  }
-
-  box.innerHTML = hits
-    .map((h, idx) => {
-      const cat = mapOfficialCategory(h.type, h.subType, h.cls);
-      return `<div class="suggest-item" data-idx="${idx}">
-        <span><strong>${escapeHtml(h.name)}</strong> <span class="mono" style="color:var(--text-muted);">(${escapeHtml(h.cls)})</span></span>
-        <span class="pill pill-muted">${escapeHtml(cat)}</span>
-      </div>`;
-    })
-    .join("");
-  box.classList.remove("hidden");
-
-  box.querySelectorAll(".suggest-item").forEach((row) => {
-    row.addEventListener("click", () => {
-      const h = hits[Number(row.dataset.idx)];
-      selectedCatalogItem = h;
-      $("add-item-search").value = h.name;
-      $("add-item-selected-info").textContent = `已選官方物品：${h.name}（分類：${mapOfficialCategory(h.type, h.subType, h.cls)}）`;
-      box.classList.add("hidden");
-    });
-  });
-});
-
-$("btn-add-item-save").addEventListener("click", async () => {
-  const rawName = $("add-item-search").value.trim();
-  if (!rawName) {
-    showToast("請輸入或選擇物品名稱。", "warn");
-    return;
-  }
-  const locationCode = $("add-item-location").value;
-  const qty = Math.max(1, parseInt($("add-item-qty").value, 10) || 1);
-  const curVer = DATA?.meta?.dbVersion || DATA?.meta?.branch || overrides.lastKnownBranch || "";
-
-  overrides.manualItems = overrides.manualItems || [];
-  overrides.manualItems.push({
-    id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    itemClass: selectedCatalogItem ? selectedCatalogItem.cls : rawName,
-    displayName: selectedCatalogItem ? selectedCatalogItem.name : rawName,
-    itemUuid: selectedCatalogItem ? (selectedCatalogItem.uuid || "") : "",
-    category: selectedCatalogItem
-      ? mapOfficialCategory(selectedCatalogItem.type, selectedCatalogItem.subType, selectedCatalogItem.cls)
-      : "艦船組件",
-    locationCode,
-    count: qty,
-    addedUtc: new Date().toISOString(),
-    branch: DATA?.meta?.branch || "",
-    dbVersion: curVer
-  });
-
-  await saveOverrides();
-  closeAddItemModal();
-  rebuildAndRender(await db.getMeta("lastSyncStats"));
-  showToast(`已新增「${selectedCatalogItem ? selectedCatalogItem.name : rawName} × ${qty}」至 ${prettyLocation(locationCode)}。`, "ok");
-});
-
 // Export / Import personal overrides backup
 $("btn-export-backup").addEventListener("click", () => {
   const blob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), overrides }, null, 2)], { type: "application/json" });
@@ -1301,7 +892,7 @@ $("btn-export-backup").addEventListener("click", () => {
   a.download = `wolfsctool-backup-${new Date().toISOString().slice(0, 10)}.json`;
   a.click();
   URL.revokeObjectURL(a.href);
-  showToast("已匯出個人手動標記與隱藏設定備份。", "ok");
+  showToast("已匯出個人手動標記與合約獎金備份。", "ok");
 });
 
 $("btn-import-backup").addEventListener("click", () => $("file-import-backup").click());
@@ -1313,10 +904,6 @@ $("file-import-backup").addEventListener("change", async (e) => {
     const ov = parsed.overrides || parsed;
     overrides = {
       manualBlueprints: ov.manualBlueprints || {},
-      dismissedItems: ov.dismissedItems || {},
-      manualItems: Array.isArray(ov.manualItems) ? ov.manualItems : [],
-      lastKnownBranch: ov.lastKnownBranch || "",
-      patchRules: Array.isArray(ov.patchRules) ? ov.patchRules : [],
       contractRewards: (ov.contractRewards && typeof ov.contractRewards === "object") ? ov.contractRewards : {}
     };
     await saveOverrides();
@@ -1370,10 +957,6 @@ async function init() {
   if (savedOv) {
     overrides = {
       manualBlueprints: savedOv.manualBlueprints || {},
-      dismissedItems: savedOv.dismissedItems || {},
-      manualItems: Array.isArray(savedOv.manualItems) ? savedOv.manualItems : [],
-      lastKnownBranch: savedOv.lastKnownBranch || "",
-      patchRules: Array.isArray(savedOv.patchRules) ? savedOv.patchRules : [],
       contractRewards: (savedOv.contractRewards && typeof savedOv.contractRewards === "object") ? savedOv.contractRewards : {}
     };
   }
@@ -1385,11 +968,10 @@ async function init() {
   cachedFileEntries = await db.getAllFileCache();
   const lastStats = (await db.getMeta("lastSyncStats")) || {};
 
-  // Load catalogs (from IndexedDB or static ./catalogs/*.json)
-  const tmpDash = buildDashboardData(cachedFileEntries, null, null, overrides, lastStats);
+  // Load blueprint catalog (from IndexedDB or static ./catalogs/blueprints_catalog.json)
+  const tmpDash = buildDashboardData(cachedFileEntries, null, overrides, lastStats);
   const catRes = await loadOrFetchCatalogs(tmpDash.meta.versionKey, false);
   bpCatalog = catRes.bpCatalog;
-  itemCatalog = catRes.itemCatalog;
 
   rebuildAndRender(lastStats);
   loadBuildInfo();
