@@ -20,6 +20,152 @@
  */
 (function () {
   'use strict';
+
+  var CATEGORIES = [
+    { key: 'cargo', label: '貨運' },
+    { key: 'salvage', label: '打撈' },
+    { key: 'mining', label: '採礦' },
+    { key: 'bounty', label: '賞金' },
+    { key: 'investigation', label: '調查' },
+    { key: 'other', label: '其他' }
+  ];
+
+  function fmt(n) {
+    return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('en-US');
+  }
+  function fmtDuration(ms) {
+    if (ms === null || ms === undefined || isNaN(ms)) return '--';
+    var min = Math.round(ms / 60000);
+    return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm';
+  }
+  function categoryLabel(key) {
+    for (var i = 0; i < CATEGORIES.length; i++) {
+      if (CATEGORIES[i].key === key) return CATEGORIES[i].label;
+    }
+    return '其他';
+  }
+  function validCategory(key) {
+    return CATEGORIES.some(function (c) { return c.key === key; }) ? key : 'other';
+  }
+  function cleanContractName(name) {
+    return String(name || '')
+      .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\[[^\]]*Rep[^\]]*\]/gi, '')
+      .replace(/\[BP\]\*?/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/[:：\s]+$/, '');
+  }
+  function normContractName(name) {
+    return cleanContractName(name).toLowerCase();
+  }
+  function buildContractNameMap(list) {
+    var map = {};
+    var infos = [];
+    (Array.isArray(list) ? list : []).forEach(function (item) {
+      if (!item || typeof item.title !== 'string' || !item.title) return;
+      var info = {
+        title: cleanContractName(item.title),
+        enTitle: typeof item.enTitle === 'string' ? cleanContractName(item.enTitle) : ''
+      };
+      if (info.title) infos.push(info);
+    });
+    // title 優先建索引，enTitle 只補空位，避免英文名蓋掉另一合約的原始名。
+    infos.forEach(function (info) {
+      var key = normContractName(info.title);
+      if (key && !map[key]) map[key] = info;
+    });
+    infos.forEach(function (info) {
+      if (!info.enTitle) return;
+      var key = normContractName(info.enTitle);
+      if (key && !map[key]) map[key] = info;
+    });
+    return map;
+  }
+  // 與既有排行一致：未標記收入在其餘（未排除）合約間依完成次數重新平攤。
+  function computeContractRows(stats, excludedList, categoryOverrides) {
+    var contracts = (stats && Array.isArray(stats.contracts)) ? stats.contracts : [];
+    var excluded = Array.isArray(excludedList) ? excludedList : [];
+    var overrides = (categoryOverrides && typeof categoryOverrides === 'object') ? categoryOverrides : {};
+    var untagged = (stats && stats.totals && stats.totals.untaggedIncomeAuec) || 0;
+    var includedCompletions = contracts.reduce(function (sum, c) {
+      return sum + (excluded.indexOf(c.name) >= 0 ? 0 : (c.completions || 0));
+    }, 0);
+    return contracts.map(function (c) {
+      var isExcluded = excluded.indexOf(c.name) >= 0;
+      var allocated = (!isExcluded && includedCompletions > 0)
+        ? untagged * ((c.completions || 0) / includedCompletions) : 0;
+      var total = (c.taggedIncomeAuec || 0) + allocated;
+      var perHour = (!isExcluded && c.estimatedTotalDurationMs > 0)
+        ? total / (c.estimatedTotalDurationMs / 3600000) : null;
+      return {
+        c: c,
+        isExcluded: isExcluded,
+        allocated: allocated,
+        total: total,
+        perHour: perHour,
+        category: overrides[c.name] ? validCategory(overrides[c.name]) : validCategory(c.category)
+      };
+    }).sort(function (a, b) {
+      return ((b.perHour === null ? -1 : b.perHour) - (a.perHour === null ? -1 : a.perHour));
+    });
+  }
+  function computePlaystyleGroups(rows, mfdCategories) {
+    var groups = {};
+    (Array.isArray(mfdCategories) ? mfdCategories : []).forEach(function (cat) {
+      if (cat && typeof cat.category === 'string') {
+        var key = validCategory(cat.category);
+        if (!groups[key]) {
+          groups[key] = {
+            category: key,
+            label: (typeof cat.labelZh === 'string' && cat.labelZh) ? cat.labelZh : categoryLabel(key),
+            completions: 0, totalIncomeAuec: 0, estimatedTotalDurationMs: 0
+          };
+        }
+      }
+    });
+    (Array.isArray(rows) ? rows : []).forEach(function (r) {
+      if (!groups[r.category]) {
+        groups[r.category] = {
+          category: r.category, label: categoryLabel(r.category),
+          completions: 0, totalIncomeAuec: 0, estimatedTotalDurationMs: 0
+        };
+      }
+      if (r.isExcluded) return; // 排除合約不計入玩法表
+      var g = groups[r.category];
+      g.completions += r.c.completions || 0;
+      g.totalIncomeAuec += r.total;
+      g.estimatedTotalDurationMs += r.c.estimatedTotalDurationMs || 0;
+    });
+    return Object.keys(groups).map(function (key) {
+      var g = groups[key];
+      g.perHour = g.estimatedTotalDurationMs > 0
+        ? g.totalIncomeAuec / (g.estimatedTotalDurationMs / 3600000) : null;
+      return g;
+    }).sort(function (a, b) {
+      var pa = a.perHour === null ? -1 : a.perHour;
+      var pb = b.perHour === null ? -1 : b.perHour;
+      return pb !== pa ? pb - pa : b.totalIncomeAuec - a.totalIncomeAuec;
+    });
+  }
+
+  if (typeof globalThis !== 'undefined') {
+    globalThis.__WolfMfdLogic = {
+      CATEGORIES: CATEGORIES,
+      fmt: fmt,
+      fmtDuration: fmtDuration,
+      categoryLabel: categoryLabel,
+      validCategory: validCategory,
+      cleanContractName: cleanContractName,
+      normContractName: normContractName,
+      buildContractNameMap: buildContractNameMap,
+      computeContractRows: computeContractRows,
+      computePlaystyleGroups: computePlaystyleGroups
+    };
+  }
+
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
   var el = document.getElementById('wolf-mfd-bridge');
   if (!el || !window.WolfScBridge) return;
 
@@ -63,14 +209,6 @@
   var lastSummaryJson = '';
   var pendingSummary = null;
 
-  function fmt(n) {
-    return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('en-US');
-  }
-  function fmtDuration(ms) {
-    if (ms === null || ms === undefined || isNaN(ms)) return '--';
-    var min = Math.round(ms / 60000);
-    return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm';
-  }
   function clearChildren(node) {
     if (node) while (node.firstChild) node.removeChild(node.firstChild);
   }
@@ -78,25 +216,6 @@
     var cell = document.createElement('td');
     cell.textContent = text; // textContent 防 XSS
     return cell;
-  }
-
-  // ---- 分類與排除（本機保存） ----
-  var CATEGORIES = [
-    { key: 'cargo', label: '貨運' },
-    { key: 'salvage', label: '打撈' },
-    { key: 'mining', label: '採礦' },
-    { key: 'bounty', label: '賞金' },
-    { key: 'investigation', label: '調查' },
-    { key: 'other', label: '其他' }
-  ];
-  function categoryLabel(key) {
-    for (var i = 0; i < CATEGORIES.length; i++) {
-      if (CATEGORIES[i].key === key) return CATEGORIES[i].label;
-    }
-    return '其他';
-  }
-  function validCategory(key) {
-    return CATEGORIES.some(function (c) { return c.key === key; }) ? key : 'other';
   }
 
   var EXCLUDED_KEY = 'wolfsc:contract-excluded';
@@ -136,19 +255,6 @@
   // 再壓空白、去尾冒號、轉小寫。
   var contractNameMap = {};
   var contractNameSig = '';
-  function cleanContractName(name) {
-    return String(name || '')
-      .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\[[^\]]*Rep[^\]]*\]/gi, '')
-      .replace(/\[BP\]\*?/gi, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .replace(/[:：\s]+$/, '');
-  }
-  function normContractName(name) {
-    return cleanContractName(name).toLowerCase();
-  }
   function lookupContractName(mfdName) {
     return contractNameMap[normContractName(mfdName)] || null;
   }
@@ -160,33 +266,8 @@
     return lastWindows[currentWindow] || null; // 缺窗顯示無資料，不拿其他窗冒充
   }
 
-  // 與既有排行一致：未標記收入在其餘（未排除）合約間依完成次數重新平攤。
   function computeRows(stats) {
-    var contracts = (stats && Array.isArray(stats.contracts)) ? stats.contracts : [];
-    var excluded = loadExcluded();
-    var overrides = loadCategoryOverrides();
-    var untagged = (stats && stats.totals && stats.totals.untaggedIncomeAuec) || 0;
-    var includedCompletions = contracts.reduce(function (sum, c) {
-      return sum + (excluded.indexOf(c.name) >= 0 ? 0 : (c.completions || 0));
-    }, 0);
-    return contracts.map(function (c) {
-      var isExcluded = excluded.indexOf(c.name) >= 0;
-      var allocated = (!isExcluded && includedCompletions > 0)
-        ? untagged * ((c.completions || 0) / includedCompletions) : 0;
-      var total = (c.taggedIncomeAuec || 0) + allocated;
-      var perHour = (!isExcluded && c.estimatedTotalDurationMs > 0)
-        ? total / (c.estimatedTotalDurationMs / 3600000) : null;
-      return {
-        c: c,
-        isExcluded: isExcluded,
-        allocated: allocated,
-        total: total,
-        perHour: perHour,
-        category: overrides[c.name] || validCategory(c.category)
-      };
-    }).sort(function (a, b) {
-      return ((b.perHour === null ? -1 : b.perHour) - (a.perHour === null ? -1 : a.perHour));
-    });
+    return computeContractRows(stats, loadExcluded(), loadCategoryOverrides());
   }
 
   // 玩法表由合約列重算（反映分類覆寫與排除），不直接用 mfd categories 數字。
@@ -202,42 +283,7 @@
       return;
     }
     if (hint) hint.textContent = '';
-    var groups = {};
-    (Array.isArray(mfdCategories) ? mfdCategories : []).forEach(function (cat) {
-      if (cat && typeof cat.category === 'string') {
-        var key = validCategory(cat.category);
-        if (!groups[key]) {
-          groups[key] = {
-            category: key,
-            label: (typeof cat.labelZh === 'string' && cat.labelZh) ? cat.labelZh : categoryLabel(key),
-            completions: 0, totalIncomeAuec: 0, estimatedTotalDurationMs: 0
-          };
-        }
-      }
-    });
-    rows.forEach(function (r) {
-      if (!groups[r.category]) {
-        groups[r.category] = {
-          category: r.category, label: categoryLabel(r.category),
-          completions: 0, totalIncomeAuec: 0, estimatedTotalDurationMs: 0
-        };
-      }
-      if (r.isExcluded) return; // 排除合約不計入玩法表
-      var g = groups[r.category];
-      g.completions += r.c.completions || 0;
-      g.totalIncomeAuec += r.total;
-      g.estimatedTotalDurationMs += r.c.estimatedTotalDurationMs || 0;
-    });
-    var list = Object.keys(groups).map(function (key) {
-      var g = groups[key];
-      g.perHour = g.estimatedTotalDurationMs > 0
-        ? g.totalIncomeAuec / (g.estimatedTotalDurationMs / 3600000) : null;
-      return g;
-    }).sort(function (a, b) {
-      var pa = a.perHour === null ? -1 : a.perHour;
-      var pb = b.perHour === null ? -1 : b.perHour;
-      return pb !== pa ? pb - pa : b.totalIncomeAuec - a.totalIncomeAuec;
-    });
+    var list = computePlaystyleGroups(rows, mfdCategories);
     list.forEach(function (g) {
       var tr = document.createElement('tr');
       tr.appendChild(td(g.label));
@@ -770,26 +816,10 @@
     var sig = JSON.stringify(list);
     if (sig === contractNameSig) return; // 對照無變化不重繪，不打斷 select/勾選
     contractNameSig = sig;
-    contractNameMap = {};
-    var infos = [];
-    list.forEach(function (item) {
-      if (!item || typeof item.title !== 'string' || !item.title) return;
-      var info = {
-        title: cleanContractName(item.title),
-        enTitle: typeof item.enTitle === 'string' ? cleanContractName(item.enTitle) : ''
-      };
-      if (info.title) infos.push(info);
-    });
-    // title 優先建索引，enTitle 只補空位，避免英文名蓋掉另一合約的原始名。
-    infos.forEach(function (info) {
-      var key = normContractName(info.title);
-      if (key && !contractNameMap[key]) contractNameMap[key] = info;
-    });
-    infos.forEach(function (info) {
-      if (!info.enTitle) return;
-      var key = normContractName(info.enTitle);
-      if (key && !contractNameMap[key]) contractNameMap[key] = info;
-    });
+    contractNameMap = buildContractNameMap(list);
+    renderStats(true);
+  });
+  window.addEventListener('wolfsc:backup-restored', function () {
     renderStats(true);
   });
   window.addEventListener('wolfsc:summary', function (e) {

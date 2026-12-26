@@ -19,6 +19,8 @@ import {
 import { createSwapModalController } from "./loadout-swap-modal.js";
 import { createRuleModalController } from "./loadout-rule-modal.js";
 import { createCartSavedController } from "./loadout-cart-saved.js";
+import { createCompareModalController } from "./loadout-compare.js";
+import { exportUnifiedBackup, importUnifiedBackup, formatBackupSummary, downloadBackupJson } from "./backup.js";
 
 const $ = (id) => document.getElementById(id);
 const state = {
@@ -79,7 +81,11 @@ function getActiveRule() {
 
 const swapModal = createSwapModalController({ state, $, getActiveRule, clearManualPips, renderAll, saveLastBuild });
 const ruleModal = createRuleModalController({ state, $, getActiveRule, renderPresets, applyAutoBuild, showToast });
-const cartSaved = createCartSavedController({ state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast });
+const compareModal = createCompareModalController({ state, $, getActiveRule, showToast });
+const cartSaved = createCartSavedController({
+  state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast,
+  onCompareSaved: (recId) => compareModal.openCompareModal(`saved:${recId}`)
+});
 
 async function loadBuildInfo(fallbackIso) {
   const el = $("site-last-updated");
@@ -914,9 +920,57 @@ async function init() {
     // Saved Loadouts (My Loadout) modal & controls
     cartSaved.bindEvents();
     cartSaved.updateSavedBadge();
+    compareModal.bindEvents();
 
     // Shopping Cart modal & controls
     cartSaved.updateCartBadge();
+
+    // Unified full-site backup export/import
+    const btnAllExp = $("btn-lo-export-all-backup");
+    if (btnAllExp) {
+      btnAllExp.onclick = async () => {
+        try {
+          const payload = await exportUnifiedBackup();
+          downloadBackupJson(payload, "wolfsctool-backup");
+          showToast("已匯出全站個人設定備份（含儀表板、MFD 與配裝器）。");
+        } catch (err) {
+          showToast(`匯出備份失敗：${err.message}`);
+        }
+      };
+    }
+    const btnAllImp = $("btn-lo-import-all-backup");
+    const fileAllImp = $("file-lo-import-all-backup");
+    if (btnAllImp && fileAllImp) {
+      btnAllImp.onclick = () => fileAllImp.click();
+      fileAllImp.onchange = async (e) => {
+        const f = e.target.files?.[0];
+        if (!f) return;
+        try {
+          const parsed = JSON.parse(await f.text());
+          const res = await importUnifiedBackup(parsed);
+          state.rules = loadRules();
+          if (!state.rules.some((r) => r.id === state.activeRuleId)) {
+            state.activeRuleId = state.rules[0]?.id || "pve";
+          }
+          state.savedLoadouts = loadSavedLoadouts();
+          state.cart = loadCart();
+          renderPresets();
+          cartSaved.updateSavedBadge();
+          cartSaved.updateCartBadge();
+          if (res.hasLastBuild) {
+            loadLastBuild();
+          } else if (state.ship) {
+            renderAll();
+          }
+          cartSaved.renderSavedModal();
+          showToast(`已匯入全站備份：${formatBackupSummary(res)}`);
+        } catch (err) {
+          showToast(`匯入備份失敗：${err.message}`);
+        } finally {
+          e.target.value = "";
+        }
+      };
+    }
 
     renderPresets();
     if (!loadLastBuild()) {

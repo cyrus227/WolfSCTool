@@ -13,7 +13,7 @@ export function cartItemId(shipClass, itemName) {
 }
 
 export function createCartSavedController(ctx) {
-  const { state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast } = ctx;
+  const { state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast, onCompareSaved } = ctx;
 
 // Saved Loadouts (My Loadout) — self-contained localStorage persistence
 function updateSavedBadge() {
@@ -106,11 +106,16 @@ function renderSavedModal() {
       <td class="mono meta-sub">${formatIsoToLocal(rec.savedAt)}</td>
       <td style="text-align:right;white-space:nowrap;">
         <button type="button" class="btn btn-primary btn-sm" data-saved-act="load">載入</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="compare" title="將目前配裝與此存檔並排比較">比較</button>
         <button type="button" class="btn btn-secondary btn-sm" data-saved-act="overwrite" title="用目前畫面上的艦船配裝覆寫此存檔">覆寫</button>
         <button type="button" class="btn-cart-remove" data-saved-act="delete" title="刪除此配裝" aria-label="刪除此配裝" style="vertical-align:middle;margin-left:2px;">✕</button>
       </td>
     `;
     tr.querySelector('[data-saved-act="load"]').onclick = () => applySavedLoadout(rec);
+    tr.querySelector('[data-saved-act="compare"]').onclick = () => {
+      $("saved-modal-backdrop").classList.add("hidden");
+      if (onCompareSaved) onCompareSaved(rec.id);
+    };
     tr.querySelector('[data-saved-act="overwrite"]').onclick = () => {
       if (!state.ship) return;
       const updated = snapshotCurrentLoadout(rec.name, rec.note);

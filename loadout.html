@@ -54,6 +54,7 @@
         </div>
         <div id="ship-meta-badges" class="brand-row" style="flex:1;"></div>
         <div class="lo-selector-controls">
+          <button id="btn-open-compare" class="btn btn-secondary btn-sm" title="並排比較目前配裝、原廠、規則預設或已儲存配裝（含跨艦船）">⚖ 比較配裝</button>
           <button id="btn-quick-save-loadout" class="btn btn-secondary btn-sm" title="將目前艦船配裝儲存到「我的配裝」">💾 儲存配裝</button>
           <button id="btn-open-rules" class="btn btn-primary btn-sm">⚙ 編輯配裝規則</button>
           <span id="build-tweaked-pill" class="pill pill-muted hidden" title="你已手動更換或移除組件">已微調</span>
@@ -311,10 +312,14 @@
         </div>
       </div>
       <div class="lo-modal-foot">
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <button id="btn-saved-export" class="btn btn-secondary btn-sm">匯出配裝 JSON</button>
           <button id="btn-saved-import" class="btn btn-secondary btn-sm">匯入配裝 JSON</button>
           <input id="file-saved-import" type="file" accept=".json" class="hidden" />
+          <span class="meta-sub" style="opacity:.45;">|</span>
+          <button id="btn-lo-export-all-backup" class="btn btn-secondary btn-sm" title="匯出全站個人設定備份（含 Log 儀表板、Wolf MFD 與配裝器規則／配裝／購物車）">匯出全站備份</button>
+          <button id="btn-lo-import-all-backup" class="btn btn-secondary btn-sm" title="匯入全站備份 JSON（向下相容舊版備份）">匯入全站備份</button>
+          <input id="file-lo-import-all-backup" type="file" accept=".json" class="hidden" />
         </div>
         <span class="meta-sub">所有配裝皆獨立儲存於本機瀏覽器 localStorage</span>
       </div>
@@ -413,6 +418,90 @@
           <button id="btn-swap-remove" class="btn btn-secondary btn-sm hidden">移除此冷卻器（留空）</button>
         </div>
         <span class="meta-sub">點擊任一列立即套用</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compare Loadouts Modal -->
+  <div id="compare-modal-backdrop" class="lo-modal-backdrop hidden">
+    <div class="lo-modal lo-modal-wide">
+      <div class="lo-modal-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <strong>⚖ 並排配裝比較（Compare Mode）</strong>
+          <span id="compare-ship-relation" class="pill pill-indigo">--</span>
+        </div>
+        <button id="btn-close-compare" class="btn btn-secondary btn-sm">關閉</button>
+      </div>
+      <div class="lo-modal-body">
+        <div class="compare-toolbar">
+          <div class="compare-picker-col">
+            <label for="compare-left-select" class="compare-picker-label">基準配裝（左 A）</label>
+            <select id="compare-left-select" class="select-input"></select>
+          </div>
+          <button id="btn-compare-swap" type="button" class="btn btn-secondary btn-sm compare-swap-btn" title="左右對調">⇄</button>
+          <div class="compare-picker-col">
+            <label for="compare-right-select" class="compare-picker-label">對照配裝（右 B）</label>
+            <select id="compare-right-select" class="select-input"></select>
+          </div>
+          <div class="compare-mode-col">
+            <label for="compare-mode-select" class="compare-picker-label">電力模式</label>
+            <select id="compare-mode-select" class="select-input">
+              <option value="scm">SCM 戰鬥</option>
+              <option value="nav">NAV 躍遷</option>
+              <option value="sneak_scm">潛行 SCM</option>
+              <option value="sneak_nav">潛行 NAV</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="compare-empty-state" class="meta-sub hidden" style="text-align:center;padding:36px 12px;">
+          請先選擇艦船或儲存至少兩套配裝再進行比較。
+        </div>
+
+        <div id="compare-content">
+          <div class="table-wrap" style="margin-bottom:14px;">
+            <table class="data-table compare-table">
+              <thead>
+                <tr>
+                  <th style="width:190px;">關鍵指標</th>
+                  <th id="compare-col-left-head" class="num-col">左 A</th>
+                  <th id="compare-col-right-head" class="num-col">右 B</th>
+                  <th class="num-col" style="width:145px;">差異 (B − A)</th>
+                </tr>
+              </thead>
+              <tbody id="compare-metrics-tbody"></tbody>
+            </table>
+          </div>
+
+          <div id="compare-cross-ship-note" class="compare-cross-note hidden">
+            兩側為不同艦船，上方已列出核心火力、防禦、訊號、躍遷與預算的跨艦船對比；若需檢視逐槽組件差異，請於左右選擇同一艦船的配裝。
+          </div>
+
+          <div id="compare-slots-section">
+            <div class="compare-slots-head">
+              <h3 class="panel-title" style="margin:0;">逐槽組件差異 <span id="compare-slot-diff-count" class="pill pill-muted" style="margin-left:6px;">--</span></h3>
+              <label class="toggle-label">
+                <input id="compare-diff-only" type="checkbox" checked />
+                <span>僅顯示差異槽位</span>
+              </label>
+            </div>
+            <div class="table-wrap" style="max-height:38vh;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th style="width:170px;">槽位</th>
+                    <th>左 A 組件</th>
+                    <th>右 B 組件</th>
+                  </tr>
+                </thead>
+                <tbody id="compare-slots-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="lo-modal-foot">
+        <span class="meta-sub">綠色表示右 B 較佳，紅色表示左 A 較佳（EM / IR / 散熱負載 / 滿充時間 / 預算以越低越佳）</span>
       </div>
     </div>
   </div>

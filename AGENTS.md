@@ -50,30 +50,43 @@ sc-log-dashboard-web/
 │   └── MASTER.md               # Single Source of Truth for palette (#5b7cfa), typography (IBM Plex/Noto Sans TC/JetBrains Mono), left-bar accents, RWD
 ├── assets/                     # Brand & favicon PNG assets (brand-logo.png, favicon.png, favicon-32.png, apple-touch-icon.png)
 ├── js/
-│   ├── app.js                  # Game Log Dashboard controller, File System Access API 5m watcher, scmdb rewards, backup export/import
+│   ├── app.js                  # Game Log Dashboard controller, File System Access API 5m watcher, incremental sync, backup wiring
+│   ├── dashboard-rewards.js    # Pure zero-DOM SCMDB reward matcher, hotfix version formatter, Wolf MFD summary payload builders
+│   ├── dashboard-render.js     # Game Log Dashboard tab renderers (Header/KPI, Blueprints, Contracts, Career, Playtime)
+│   ├── backup.js               # Unified full-site JSON backup/restore (IndexedDB overrides + MFD + Loadout Builder; legacy v1 compatible)
 │   ├── parser.js               # Game.log / logbackups incremental parser (blueprints, sessions, contracts, career)
 │   ├── catalogs.js             # Loads blueprints_catalog.json into IndexedDB
 │   ├── db.js                   # IndexedDB wrapper (wolfsctool_db_v1: handles, fileCache, catalogs, meta)
 │   ├── locations.js            # Stanton / Pyro / Nyx location name normalizer (session visited locations)
 │   ├── localization.js         # Local user.cfg + data/Localization/<lang>/global.ini reverse-lookup (any language pack)
 │   ├── version-check.js        # Auto-detects new GitHub Pages deploys via build_info.json & shows top reload button
+│   ├── wolf-mfd-panel.js       # Wolf MFD bridge detail panel (pure calc helpers exposed on globalThis.__WolfMfdLogic for Node tests)
 │   ├── loadout-rules.js        # Customizable per-build-type Rule Engine, 7-source checklist, 4.x drop pools, localStorage + JSON export/import
-│   ├── loadout-engine.js       # Auto-builder, bidirectional compatibility engine, capacitor efficiency, Power/Cooling/EM simulator, Set-Cover router
+│   ├── loadout-engine.js       # Compatibility engine, slot extraction & auto-builder (re-exports loadout-power.js & loadout-router.js)
+│   ├── loadout-power.js        # Pure 4.x Power/Cooling/EM/IR simulator, weapon capacitor efficiency, QD metrics & headline stats
+│   ├── loadout-router.js       # Pure exact Set-Cover minimum-stop shopping route optimizer with SC geography ranking
 │   ├── loadout-store.js        # Injectable-storage persistence for Last Build, My Loadouts, and Shopping Cart
 │   ├── erkul-export.js         # Pure in-process Erkul export payload builder & v5 auto-click bookmarklet generator
 │   ├── loadout-format.js       # Pure zero-DOM formatting, HTML badge/cell renderers, slot stats, swap column schemas, pending-cart text
 │   ├── loadout-swap-modal.js   # Sortable/grouped component & missile swap modal controller
 │   ├── loadout-rule-modal.js   # Rule editor modal & per-section gear shortcut controller
 │   ├── loadout-cart-saved.js   # Saved Loadouts (My Loadout) & Shopping Cart modal controllers
+│   ├── loadout-compare.js      # Side-by-side Loadout Comparison engine & Compare Mode modal controller (same-ship slot diff + cross-ship KPIs)
 │   └── loadout-app.js          # loadout.html core UI controller (ship selector, slots table, power/KPIs, Erkul modal)
-├── tests/                      # Zero-dependency Node 22 (node:test) interface tests gated in deploy.yml
-│   ├── loadout-engine.test.mjs # 4.x multi-PP, multi-shield cap, cooling/IR, low-EM weapon, missile removal, Aim-Assist, shopping route tests
-│   ├── loadout-rules.test.mjs  # Injectable-storage rules persistence, legacy migrations, 7-source & Loot Verse pool tests
+├── tests/                      # Zero-dependency Node 22 (node:test) interface tests gated in deploy.yml (100 tests)
+│   ├── backup.test.mjs         # Unified full-site backup round-trip, legacy v1 backwards-compat, invalid JSON rejection
+│   ├── dashboard-rewards.test.mjs # Hotfix version matching, SCMDB exact/template/custom reward lookup, Wolf MFD payload builders
 │   ├── erkul-export.test.mjs   # Bookmarklet syntax (new Function), bulk grouping, missile removal export tests
-│   ├── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
+│   ├── loadout-compare.test.mjs # Compare choices, metric delta directionality, same-ship slot diff, cross-ship comparison
+│   ├── loadout-engine.test.mjs # 4.x multi-PP, multi-shield cap, cooling/IR, low-EM weapon, missile removal, Aim-Assist, shopping route tests
 │   ├── loadout-format.test.mjs # Zero-DOM formatting, XSS escaping, badge/cell HTML, slot stats, swap columns, pending-cart tests
 │   ├── loadout-modals.test.mjs # Modal controller factory surface, cart upsert/badge, and rule section-filter contract tests
-│   └── parser.test.mjs         # Synthetic Game.log parsing, 60s BP-contract correlation, locIndex, session merge tests
+│   ├── loadout-rules.test.mjs  # Injectable-storage rules persistence, legacy migrations, 7-source & Loot Verse pool tests
+│   ├── loadout-store.test.mjs  # In-memory storage adapter round-trip tests (Last Build, My Loadouts, Shopping Cart)
+│   ├── localization.test.mjs   # user.cfg parsing, global.ini parsing, directory/file-list loaders, bilingual/template index resolution
+│   ├── locations.test.mjs      # Stanton/Pyro/Nyx/Gateway aliases and dynamic outpost/facility location patterns
+│   ├── parser.test.mjs         # Synthetic Game.log parsing, 60s BP-contract correlation, locIndex, session merge tests
+│   └── wolf-mfd-panel.test.mjs # Contract name cleaning/indexing, untagged income re-spread, exclusion & playstyle recalculation tests
 ├── catalogs/                   # Generated static JSON catalogs (auto-rebuilt daily by GitHub Actions)
 │   ├── blueprints_catalog.json # Compact blueprints with outputUuid (1,620+ entries)
 │   ├── contracts_rewards_catalog.json # SCMDB mission rewardUEC lookup (exact + placeholder templates; committed baseline)
@@ -90,7 +103,7 @@ sc-log-dashboard-web/
 
 ## Part 1: Game Log Analysis Dashboard (`index.html`)
 
-- **Privacy & Persistence**: All user `Game.log`, `logbackups`, manual blueprint checks, and custom contract rewards stay strictly in browser **IndexedDB** (`wolfsctool_db_v1`); nothing is uploaded. Supports JSON Export/Import backup of personal overrides.
+- **Privacy & Persistence**: All user `Game.log`, `logbackups`, manual blueprint checks, and custom contract rewards stay strictly in browser **IndexedDB** (`wolfsctool_db_v1`); nothing is uploaded. Supports unified full-site JSON Export/Import backup (`js/backup.js`, schema v2 covering Log Dashboard overrides, Wolf MFD exclusions/categories, and Loadout Builder rules/saved loadouts/cart/last build; backwards-compatible with legacy v1 backups) from both `index.html` and `loadout.html`.
 - **Parser Schema & Incremental Caching (`js/parser.js`)**:
   - Current `SCHEMA_VERSION = 6` (item tracking removed; includes `locSig` language-pack cache invalidation). Whenever adding new parsed log fields, bump `SCHEMA_VERSION` so IndexedDB automatically re-parses cached `logbackups` once while skipping unchanged backup files on subsequent syncs.
   - Always re-parse live `Game.log`; skip `PSOCacheGen*.log`.
@@ -135,7 +148,7 @@ sc-log-dashboard-web/
     - **Radar**: Both auto-build and Radar `⚡` (`findBestRadarForSlot`) simulate all allowed candidates under real remaining pips **without stealing pips from any higher-priority system**, picking the highest **actual** `Aim-Assist`.
     - **Dual-Profile Stealth (`隱匿 Stealth`)**: Not limited to Stealth-class shields/weapons (offline components emit `0` EM in Sneak Mode). **Sneak `SCM`** (`Weapons/Shields/Life = 0`, `Engine = 1`, `Radar = minRadar`, `Cooling = min sufficient <= 100% load`) & **Sneak `NAV`** (`Engine = 1`, `Radar = minRadar`, `Life = 0`, `QT = full`, `Cooling = min sufficient <= 100% load`). **Combat `SCM`**: Turning everything back ON must still satisfy normal power/cooling. Each mode (`scm`, `nav`, `sneak_scm`, `sneak_nav`) persists its own manual pip overrides (`manualPipsByMode`), keeping the `#dual-profile-strip` summary cards live-updated.
     - **Power Management UI**: Erkul-style vertical bottom-to-top pip columns with fixed `11px` pip height (container grows dynamically, never overflows), per-component merged `pwrMin` blocks (exact height `span*11 + (span-1)*3`), separate `COL 1` / `COL 2` columns when multiple coolers are installed, `SHD` shown only in SCM modes and `QT` shown only in NAV modes, remaining-pip clamp + red flash on zero spare, header `x / x` total power pill, and 3-column summary (`預估散熱負載` | `截面積 CS (Front/Side/Top)` | `預估 EM / IR`) aligned above `能量武器電容效率` + `預估 Aim-Assist`.
-    - **Shopping Route & Tools**: Default to **fewest stops** (`computeShoppingRoute`) ranking by `Solar Systems → Hubs → Planet Systems (e.g. New Babbage + Port Tressler) → Stores → Space Stations over Planet Cities → Total Cost → Stanton/Pyro/Nyx`. Persistent cross-ship **Shopping Cart** (`wolfsctool_loadout_cart_v1`), independent **My Loadouts** (`wolfsctool_saved_loadouts_v1`), and pure-static **Erkul Auto-Click Bookmarklet** (`v5`, pinned top `✕` header, auto 2-click Reset, Phase A `Collapse all` + `Apply to all` multi-pass bulk apply for uniform weapon/missile groups, Phase B `Expand all` for mixed groups, stale-dialog wait, SCM/NAV & power pip sync, 14-metric live DOM comparison including Cooling Load %, Aim-Assist, QT Range, Alpha, `🔄 重新比對`, `📋 複製報告`, streamlined issue-only `🐛 Debug` with per-column Erkul Pips, and dual-side version update notice; NEVER use `//` single-line comments inside the bookmarklet function body).
+    - **Shopping Route & Tools**: Default to **fewest stops** (`computeShoppingRoute`) ranking by `Solar Systems → Hubs → Planet Systems (e.g. New Babbage + Port Tressler) → Stores → Space Stations over Planet Cities → Total Cost → Stanton/Pyro/Nyx`. Persistent cross-ship **Shopping Cart** (`wolfsctool_loadout_cart_v1`), independent **My Loadouts** (`wolfsctool_saved_loadouts_v1`, with quick `比較` button + full-site backup export/import), **Side-by-Side Compare Mode** (`js/loadout-compare.js`: current / stock / any rule preset / any saved loadout including cross-ship KPI deltas across all 4 power modes + same-ship slot-by-slot diff table), and pure-static **Erkul Auto-Click Bookmarklet** (`v5`, pinned top `✕` header, auto 2-click Reset, Phase A `Collapse all` + `Apply to all` multi-pass bulk apply for uniform weapon/missile groups, Phase B `Expand all` for mixed groups, stale-dialog wait, SCM/NAV & power pip sync, 14-metric live DOM comparison including Cooling Load %, Aim-Assist, QT Range, Alpha, `🔄 重新比對`, `📋 複製報告`, streamlined issue-only `🐛 Debug` with per-column Erkul Pips, and dual-side version update notice; NEVER use `//` single-line comments inside the bookmarklet function body).
 - **Implementation Guardrails (Known Gotchas)**:
   - **Single-Child Array Normalization**: Always normalize `children` via `Array.isArray(n.children) ? n.children : (n.children ? [n.children] : [])` (PowerShell `ConvertTo-Json` unwraps 1-element arrays, which would drop single-weapon gimbal mounts).
   - **Missile & Rack Filtering**: Exclude `-G` special missile variants (e.g., `TaskForce I-G`), and strictly match `MSD-<rackSize>` prefix against hardpoint size so an S4 hardpoint never equips an S6 rack.
