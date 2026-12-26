@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body class="dashboard-page">
   <div class="app-shell">
     <!-- Top Bar (Sticky) -->
     <header class="topbar">
@@ -20,8 +20,8 @@
         <div class="topbar-left">
           <div class="brand-row">
             <h1 class="brand-title">
-              <img class="brand-avatar" src="./assets/brand-logo.png" alt="WolfSCTool" width="34" height="34" />
-              WolfSCTool
+              <img class="brand-avatar" src="./assets/brand-logo.png" alt="WolfSCTool" width="30" height="30" />
+              <span class="brand-name">WolfSCTool</span>
             </h1>
             <span id="meta-version" class="pill pill-indigo">尚未載入 Log</span>
             <span id="meta-char" class="pill pill-muted">--</span>
@@ -30,13 +30,14 @@
           <div id="meta-sync" class="meta-sub">所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路</div>
         </div>
         <nav class="site-nav" aria-label="主要功能切換">
-          <button id="btn-site-update" type="button" class="btn btn-sm btn-update-ready hidden">✨ 有新版本，點擊重新載入</button>
+          <button id="btn-site-update" type="button" class="btn btn-sm btn-update-ready hidden" aria-label="有新版本，點擊重新載入"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 3l1.7 5.3L18 10l-5.3 1.7L11 17l-1.7-5.3L4 10l5.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span class="btn-label">有新版本，點擊重新載入</span></button>
           <div class="search-wrap nav-search-wrap">
             <input id="global-search" type="search" placeholder="搜尋藍圖、合約..." autocomplete="off" />
           </div>
+          <button id="btn-lang-toggle" type="button" class="btn btn-ghost btn-sm" title="English translation coming in M2" aria-label="English translation coming in M2">EN</button>
           <div class="site-nav-group">
-            <a href="./index.html" class="site-nav-btn active" aria-current="page">Log 儀表板</a>
-            <a href="./loadout.html" class="site-nav-btn">艦船配裝器</a>
+            <a href="./index.html" class="site-nav-btn active" aria-current="page"><span class="nav-label-full">Log 儀表板</span><span class="nav-label-short">Log</span></a>
+            <a href="./loadout.html" class="site-nav-btn"><span class="nav-label-full">艦船配裝器</span><span class="nav-label-short">配裝</span></a>
           </div>
         </nav>
       </div>
@@ -48,7 +49,7 @@
       </button>
       <input id="dir-fallback-input" type="file" webkitdirectory directory multiple class="hidden" />
       <button id="btn-sync" class="btn btn-secondary hidden" title="增量掃描新 log 與即時 Game.log">
-        ↻ 立即更新
+        <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4h-4"/></svg><span>立即更新</span>
       </button>
       <button id="btn-full-rescan" class="btn btn-secondary btn-sm hidden" title="清除本機解析快取並重新解析所有 log">
         完整重掃 Log
@@ -74,7 +75,7 @@
     </div>
 
     <!-- Toast Banner -->
-    <div id="toast" class="toast hidden"></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
     <!-- Summary KPI Strip -->
     <section class="kpi-grid kpi-grid-3">
@@ -230,7 +231,7 @@
         </div>
       </div>
 
-      <div class="contracts-income-grid">
+      <div class="contracts-income-grid mfd-offline">
         <div class="contracts-income-col">
       <div class="card panel-card">
         <div class="panel-header">
@@ -283,7 +284,7 @@
         </div>
       </div>
         </div>
-        <div class="contracts-income-col">
+        <div class="contracts-income-col contracts-mfd-col">
       <!-- Wolf MFD Playstyle Measured Rate (detail; MFD shows summary only) -->
       <section id="wolf-mfd-playstyles" class="card panel-card">
         <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>玩法實測時薪</span></h2>
@@ -319,6 +320,10 @@
         </div>
         <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤；分類可手動調整（皆本機保存）。</p>
       </section>
+        </div>
+        <div id="wolf-mfd-offline-strip" class="mfd-offline-strip">
+          <span>Wolf MFD 未連線，玩法與合約實測時薪暫不顯示。</span>
+          <button type="button" id="btn-mfd-offline-connect" class="btn btn-ghost btn-sm">前往 Wolf MFD 連線</button>
         </div>
       </div>
     </section>
@@ -451,11 +456,11 @@
   </div>
 
   <!-- MODAL: How to locate StarCitizen LIVE folder -->
-  <div id="modal-folder-guide" class="modal-backdrop hidden">
+  <dialog id="modal-folder-guide" class="mfd-dialog" aria-labelledby="modal-folder-guide-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 class="modal-title">如何找到 Star Citizen 的 LIVE 資料夾？</h3>
-        <button id="btn-close-guide" class="modal-close" title="關閉">✕</button>
+        <h3 id="modal-folder-guide-title" class="modal-title">如何找到 Star Citizen 的 LIVE 資料夾？</h3>
+        <button type="button" id="btn-close-guide" class="modal-close" title="關閉" aria-label="關閉"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
       </div>
       <div class="modal-body">
         <div class="radio-group">
@@ -496,7 +501,7 @@
         <button id="btn-guide-proceed" class="btn btn-primary">開始選擇 LIVE 資料夾</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script src="./wolfsc-bridge.js"></script>
   <script src="./js/wolf-mfd-panel.js"></script>
