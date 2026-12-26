@@ -322,7 +322,8 @@ export function createDashboardRenderer(ctx) {
     el.innerHTML = rows.map((r) => {
       const pct = Math.max(2, Math.round((r.value / maxV) * 100));
       const cls = r.color || colorClass;
-      return `<div class="sb-row" title="${escapeHtml(r.label)}：${escapeHtml(r.display)}">
+      const sep = getLang() === "en" ? ": " : "：";
+      return `<div class="sb-row" title="${escapeHtml(r.label)}${sep}${escapeHtml(r.display)}">
         <span class="sb-label">${escapeHtml(r.label)}</span>
         <div class="sb-track"><div class="sb-fill ${cls}" style="width:${pct}%"></div></div>
         <span class="sb-val">${escapeHtml(r.display)}</span>
