@@ -651,7 +651,7 @@
       });
       ranges[s.key] = { min: min, max: max };
       legendParts.push(L(s.labelKey, s.label) + ' ' + (min === null ? '--' :
-        fmt(Math.round(min * 10) / 10) + '～' + fmt(Math.round(max * 10) / 10) + ' ' + s.unit));
+        fmt(Math.round(min * 10) / 10) + L('mfd.rangeSep', '～') + fmt(Math.round(max * 10) / 10) + ' ' + s.unit));
     });
     if (legend) legend.textContent = L('mfd.legend', '圖例（各自正規化）：{parts} · 白線 = 觸發時刻，虛線 = 事件', { parts: legendParts.join(' · ') });
 
@@ -943,7 +943,10 @@
     renderTokenPlaceholder();
     renderStats(true);
     blackboxListSig = '';
-    renderBlackboxList();
+    // Empty list: re-translate the existing hint (e.g. a load-failed hint)
+    // instead of renderBlackboxList() overwriting it with the empty hint.
+    if (blackboxList.length > 0) renderBlackboxList();
+    else renderBlackboxHint();
     if (selectedBlackboxId !== null && blackboxRecordCache[selectedBlackboxId]) {
       drawBlackbox(blackboxRecordCache[selectedBlackboxId]);
     } else if (blackboxTitleState) {

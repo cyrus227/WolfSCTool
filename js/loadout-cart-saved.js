@@ -13,6 +13,29 @@ export function cartItemId(shipClass, itemName) {
   return `${shipClass || "unknown"}::${itemName || ""}`;
 }
 
+// Persisted loot source labels may carry either locale's short badge text;
+// map the known zh-Hant and en tokens to the active locale at render time.
+// Unknown/official tokens (QV, CZ, Exec, Hathor, ...) pass through verbatim.
+export function localizeSourceLabel(label) {
+  return String(label || t("loadout.tagLootOnly"))
+    .split(" / ")
+    .map((part) => ({
+      "商店可購": t("loadout.source.shop.short"),
+      "Shop": t("loadout.source.shop.short"),
+      "可製作": t("loadout.source.craftable.short"),
+      "Craftable": t("loadout.source.craftable.short"),
+      "其他掉落": t("loadout.source.other_loot.short"),
+      "Other Loot": t("loadout.source.other_loot.short"),
+      "原廠": t("loadout.source.stock.short"),
+      "Stock": t("loadout.source.stock.short"),
+      "僅原廠": t("loadout.source.stock_only.short"),
+      "Stock Only": t("loadout.source.stock_only.short"),
+      "掉落限定": t("loadout.tagLootOnly"),
+      "Loot only": t("loadout.tagLootOnly")
+    }[part] || part))
+    .join(" / ");
+}
+
 // Native <dialog> helpers: showModal()/close() feature-detected with a
 // .hidden fallback so Node mock-DOM tests never throw. The native `close`
 // event (Escape, close buttons, backdrop click) restores .hidden and
@@ -64,19 +87,6 @@ export function createCartSavedController(ctx) {
   const savedRuleDisplayName = (rec) => getPresetDisplayName({
     id: rec.ruleId, name: rec.ruleName || "--", builtin: !!rec.ruleId
   });
-  // Persisted loot source labels may carry the other locale's short badge
-  // text; map the known tokens to the active locale at render time.
-  const localizeSourceLabel = (label) => String(label || t("loadout.tagLootOnly"))
-    .split(" / ")
-    .map((part) => ({
-      "商店可購": t("loadout.source.shop.short"),
-      "可製作": t("loadout.source.craftable.short"),
-      "其他掉落": t("loadout.source.other_loot.short"),
-      "原廠": t("loadout.source.stock.short"),
-      "僅原廠": t("loadout.source.stock_only.short"),
-      "掉落限定": t("loadout.tagLootOnly")
-    }[part] || part))
-    .join(" / ");
   let clearAllArmTimer = null;
   function disarmClearAll() {
     clearTimeout(clearAllArmTimer);
