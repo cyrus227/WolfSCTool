@@ -9,13 +9,33 @@ import { applySavedLoadoutToSlots } from "./loadout-store.js";
 import {
   fmtNum, escapeAttr, renderCompCellHtml, getSlotSortRank, controlBadgeHtml
 } from "./loadout-format.js";
+import { getPresetDisplayName } from "./loadout-rules.js";
+import { t, LANG_CHANGED_EVENT, localizeSlotLabel } from "./i18n.js";
 
-const MODE_LABELS = {
-  scm: "SCM 戰鬥",
-  nav: "NAV 躍遷",
-  sneak_scm: "潛行 SCM",
-  sneak_nav: "潛行 NAV"
+const MODE_LABEL_KEYS = {
+  scm: "loadout.modeScm",
+  nav: "loadout.modeNav",
+  sneak_scm: "loadout.modeSneakScm",
+  sneak_nav: "loadout.modeSneakNav"
 };
+
+// Live localized power-mode label; evaluated per call so a language
+// switch applies immediately (no module-init snapshot).
+export function getModeLabel(mode) {
+  const key = MODE_LABEL_KEYS[mode];
+  return key ? t(key) : mode;
+}
+
+function ruleDisplayName(rule) {
+  return rule ? getPresetDisplayName(rule) : "--";
+}
+
+function savedRuleDisplayName(rec, resolvedRule) {
+  if (rec.ruleName) {
+    return getPresetDisplayName({ id: rec.ruleId, name: rec.ruleName, builtin: !!rec.ruleId });
+  }
+  return resolvedRule ? getPresetDisplayName(resolvedRule) : t("loadout.compare.custom");
+}
 
 function cloneSlotsShallow(slots) {
   return (slots || []).map((s) => ({ ...s }));
@@ -24,13 +44,13 @@ function cloneSlotsShallow(slots) {
 export function buildCompareChoices({ ship, rules = [], savedLoadouts = [] } = {}) {
   const choices = [];
   if (ship) {
-    choices.push({ id: "current", group: "目前艦船", label: `目前編輯中（${ship.name}）` });
-    choices.push({ id: "stock", group: "目前艦船", label: `${ship.name} · 原廠配裝 (Stock)` });
+    choices.push({ id: "current", group: t("loadout.compare.groupCurrent"), label: t("loadout.compare.choiceCurrent", { ship: ship.name }) });
+    choices.push({ id: "stock", group: t("loadout.compare.groupCurrent"), label: t("loadout.compare.choiceStock", { ship: ship.name }) });
     for (const r of rules) {
       choices.push({
         id: `rule:${r.id}`,
-        group: "規則預設自動配裝",
-        label: `${ship.name} · 規則：${r.name}`
+        group: t("loadout.compare.groupRules"),
+        label: t("loadout.compare.choiceRule", { ship: ship.name, name: getPresetDisplayName(r) })
       });
     }
   }
@@ -38,8 +58,8 @@ export function buildCompareChoices({ ship, rules = [], savedLoadouts = [] } = {
     if (!rec?.id || !rec?.shipClass) continue;
     choices.push({
       id: `saved:${rec.id}`,
-      group: "已儲存配裝（含跨艦船）",
-      label: `${rec.name}（${rec.shipName || rec.shipClass}）`
+      group: t("loadout.compare.groupSaved"),
+      label: t("loadout.compare.choiceSaved", { name: rec.name, ship: rec.shipName || rec.shipClass })
     });
   }
   return choices;
@@ -71,14 +91,14 @@ export function resolveCompareCandidate(choiceId, {
     targetShip = ship;
     resolvedSlots = cloneSlotsShallow(slots);
     manualPips = manualPipsByMode?.[powerMode] || null;
-    label = `目前配裝`;
-    subLabel = `${ship.name} · ${fallbackRule?.name || "--"}`;
+    label = t("loadout.compare.labelCurrent");
+    subLabel = `${ship.name} · ${ruleDisplayName(fallbackRule)}`;
   } else if (choiceId === "stock") {
     if (!ship) return null;
     targetShip = ship;
     resolvedSlots = extractShipSlots(ship, itemMaps);
-    label = `原廠配裝 (Stock)`;
-    subLabel = `${ship.name} · 原廠預設`;
+    label = t("loadout.compare.labelStock");
+    subLabel = t("loadout.compare.subStock", { ship: ship.name });
   } else if (choiceId.startsWith("rule:")) {
     if (!ship) return null;
     const rid = choiceId.slice(5);
@@ -87,8 +107,8 @@ export function resolveCompareCandidate(choiceId, {
     targetShip = ship;
     resolvedRule = rule;
     resolvedSlots = autoBuildShip(ship, itemMaps, rule);
-    label = `規則：${rule.name}`;
-    subLabel = `${ship.name} · 自動配裝`;
+    label = t("loadout.compare.labelRule", { name: getPresetDisplayName(rule) });
+    subLabel = t("loadout.compare.subAuto", { ship: ship.name });
   } else if (choiceId.startsWith("saved:")) {
     const sid = choiceId.slice(6);
     const rec = savedLoadouts.find((x) => x.id === sid);
@@ -100,7 +120,7 @@ export function resolveCompareCandidate(choiceId, {
     const applied = applySavedLoadoutToSlots(resolvedSlots, rec, itemMaps);
     manualPips = applied.manualPipsByMode?.[powerMode] || null;
     label = rec.name;
-    subLabel = `${targetShip.name} · ${rec.ruleName || resolvedRule?.name || "自訂"}`;
+    subLabel = `${targetShip.name} · ${savedRuleDisplayName(rec, resolvedRule)}`;
   } else {
     return null;
   }
@@ -131,27 +151,27 @@ function csFrontVal(ship) {
   return Math.round(Number(cs[1]) || 0);
 }
 
-export const COMPARE_METRICS = [
+const METRIC_DEFS = [
   {
     key: "sustainedDps",
-    group: "火力與武器",
-    label: "持續 DPS",
+    groupKey: "loadout.compare.groupFirepower",
+    labelKey: "loadout.colSustainedDps",
     higherBetter: true,
     get: (s) => Math.round(s.stats.sustainedDps || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "burstDps",
-    group: "火力與武器",
-    label: "爆發 DPS",
+    groupKey: "loadout.compare.groupFirepower",
+    labelKey: "loadout.colBurstDps",
     higherBetter: true,
     get: (s) => Math.round(s.stats.burstDps || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "wpnEffPct",
-    group: "火力與武器",
-    label: "武器電容效率",
+    groupKey: "loadout.compare.groupFirepower",
+    labelKey: "loadout.compare.metricWpnEff",
     higherBetter: true,
     get: (s) => s.stats.hasEnergyCap ? (s.stats.wpnEffPct ?? 0) : null,
     fmt: (v) => (v === null ? "—" : `${v}%`),
@@ -159,40 +179,40 @@ export const COMPARE_METRICS = [
   },
   {
     key: "alpha",
-    group: "火力與武器",
-    label: "單發 Alpha",
+    groupKey: "loadout.compare.groupFirepower",
+    labelKey: "loadout.colAlpha",
     higherBetter: true,
     get: (s) => Math.round(s.stats.alpha || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "missileDmg",
-    group: "火力與武器",
-    label: "飛彈總傷害",
+    groupKey: "loadout.compare.groupFirepower",
+    labelKey: "loadout.kpiMissileDmg",
     higherBetter: true,
     get: (s) => Math.round(s.stats.missileDmg || 0),
-    fmt: (v, snap) => `${fmtNum(v)} (${snap.stats.missileTotalCount || 0}枚)`
+    fmt: (v, snap) => `${fmtNum(v)} (${t("loadout.compare.missileCountFmt", { count: snap.stats.missileTotalCount || 0 })})`
   },
   {
     key: "shieldHp",
-    group: "防禦與系統",
-    label: "護盾總 HP",
+    groupKey: "loadout.compare.groupDefense",
+    labelKey: "loadout.compare.metricShieldHp",
     higherBetter: true,
     get: (s) => Math.round(s.stats.shieldHp || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "shieldRegen",
-    group: "防禦與系統",
-    label: "護盾回充 (hp/s)",
+    groupKey: "loadout.compare.groupDefense",
+    labelKey: "loadout.compare.metricShieldRegen",
     higherBetter: true,
     get: (s) => Math.round(s.stats.shieldRegen || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "shieldFullCharge",
-    group: "防禦與系統",
-    label: "護盾滿充時間",
+    groupKey: "loadout.compare.groupDefense",
+    labelKey: "loadout.compare.metricShieldFullCharge",
     higherBetter: false,
     get: (s) => {
       const sec = fullChargeSec(s.stats);
@@ -203,8 +223,8 @@ export const COMPARE_METRICS = [
   },
   {
     key: "coolingLoadPct",
-    group: "防禦與系統",
-    label: "預估散熱負載",
+    groupKey: "loadout.compare.groupDefense",
+    labelKey: "loadout.coolingLoad",
     higherBetter: false,
     get: (s) => (s.sim.coolingLoadPct == null ? null : Math.round(s.sim.coolingLoadPct)),
     fmt: (v) => (v === null ? "--" : `${v}%`),
@@ -212,8 +232,8 @@ export const COMPARE_METRICS = [
   },
   {
     key: "totalGen",
-    group: "防禦與系統",
-    label: "電力配置（已用 / 總計）",
+    groupKey: "loadout.compare.groupDefense",
+    labelKey: "loadout.compare.metricPowerAlloc",
     higherBetter: null,
     get: (s) => s.sim.totalGen || 0,
     fmt: (_v, snap) => `${snap.sim.used} / ${snap.sim.totalGen}`,
@@ -221,8 +241,8 @@ export const COMPARE_METRICS = [
   },
   {
     key: "aimAssist",
-    group: "防禦與系統",
-    label: "Aim-Assist 距離",
+    groupKey: "loadout.compare.groupDefense",
+    labelKey: "loadout.compare.metricAimAssist",
     higherBetter: true,
     get: (s) => Math.round(s.sim.aimAssist || 0),
     fmt: (v) => `${fmtNum(v)} m`,
@@ -230,32 +250,32 @@ export const COMPARE_METRICS = [
   },
   {
     key: "estEm",
-    group: "訊號與機動",
-    label: "預估 EM 訊號",
+    groupKey: "loadout.compare.groupSignal",
+    labelKey: "loadout.compare.metricEstEm",
     higherBetter: false,
     get: (s) => Math.round(s.sim.estEm || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "estIr",
-    group: "訊號與機動",
-    label: "預估 IR 訊號",
+    groupKey: "loadout.compare.groupSignal",
+    labelKey: "loadout.compare.metricEstIr",
     higherBetter: false,
     get: (s) => Math.round(s.sim.estIr || 0),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "csFront",
-    group: "訊號與機動",
-    label: "截面積 CS (Front)",
+    groupKey: "loadout.compare.groupSignal",
+    labelKey: "loadout.compare.metricCsFront",
     higherBetter: false,
     get: (s) => csFrontVal(s.ship),
     fmt: (v) => fmtNum(v)
   },
   {
     key: "qtSpeed",
-    group: "訊號與機動",
-    label: "躍遷極速",
+    groupKey: "loadout.compare.groupSignal",
+    labelKey: "loadout.compare.metricQtSpeed",
     higherBetter: true,
     get: (s) => (s.stats.qtSpeedKm ? Math.round((s.stats.qtSpeedKm / 1000) * 10) / 10 : 0),
     fmt: (v) => (v ? `${v.toFixed(1)} Mm/s` : "--"),
@@ -263,8 +283,8 @@ export const COMPARE_METRICS = [
   },
   {
     key: "qtRangeGm",
-    group: "訊號與機動",
-    label: "預估躍遷航程",
+    groupKey: "loadout.compare.groupSignal",
+    labelKey: "loadout.kpiQtRange",
     higherBetter: true,
     get: (s) => (s.stats.qtRangeGm ? Math.round(s.stats.qtRangeGm * 10) / 10 : 0),
     fmt: (v) => (v ? `${v.toFixed(1)} Gm` : "--"),
@@ -272,8 +292,8 @@ export const COMPARE_METRICS = [
   },
   {
     key: "totalCost",
-    group: "採購與成本",
-    label: "預估採購預算",
+    groupKey: "loadout.compare.groupCost",
+    labelKey: "loadout.compare.metricTotalCost",
     higherBetter: false,
     get: (s) => Math.round(s.route?.totalCost || 0),
     fmt: (v) => `${fmtNum(v)} aUEC`,
@@ -281,18 +301,30 @@ export const COMPARE_METRICS = [
   },
   {
     key: "hubs",
-    group: "採購與成本",
-    label: "採購跑點數",
+    groupKey: "loadout.compare.groupCost",
+    labelKey: "loadout.compare.metricHubs",
     higherBetter: false,
     get: (s) => s.route?.hubs?.length || 0,
-    fmt: (v) => `${v} 站`,
-    fmtDelta: (d) => `${d > 0 ? "+" : ""}${d} 站`
+    fmt: (v) => t("loadout.compare.hubsFmt", { count: v }),
+    fmtDelta: (d) => t("loadout.compare.hubsFmt", { count: `${d > 0 ? "+" : ""}${d}` })
   }
 ];
 
+// Getter-backed so group/label always resolve in the active locale,
+// including for consumers holding the array across a language switch.
+export const COMPARE_METRICS = METRIC_DEFS.map((m) => ({
+  ...m,
+  get group() { return t(m.groupKey); },
+  get label() { return t(m.labelKey); }
+}));
+
+export function getCompareMetrics() {
+  return COMPARE_METRICS;
+}
+
 export function computeMetricDiffs(leftSnap, rightSnap) {
   if (!leftSnap || !rightSnap) return [];
-  return COMPARE_METRICS.map((m) => {
+  return getCompareMetrics().map((m) => {
     const leftVal = m.get(leftSnap);
     const rightVal = m.get(rightSnap);
     const leftText = m.fmt(leftVal, leftSnap);
@@ -373,7 +405,7 @@ export function computeSlotDiffs(leftSnap, rightSnap) {
     const missileChanged = slotMissileSig(ls) !== slotMissileSig(rs);
     return {
       port: ls.port || `#${i + 1}`,
-      label: ls.label || ls.category,
+      label: localizeSlotLabel(ls.label || ls.category),
       category: ls.category,
       size: ls.size,
       control: ls.control || "",
@@ -391,8 +423,8 @@ export function computeSlotDiffs(leftSnap, rightSnap) {
 
 function renderSlotCell(slot, itemMaps) {
   if (!slot) return `<span class="meta-sub">--</span>`;
-  if (slot.removed) return `<span class="meta-sub" style="color:var(--red-text);">已移除（留空）</span>`;
-  if (!slot.item) return `<span class="meta-sub">（空槽）</span>`;
+  if (slot.removed) return `<span class="meta-sub" style="color:var(--red-text);">${t("loadout.compare.slotRemoved")}</span>`;
+  if (!slot.item) return `<span class="meta-sub">${t("loadout.compare.slotEmpty")}</span>`;
   let html = renderCompCellHtml(slot.item, {
     category: slot.category,
     showSourceIcon: false,
@@ -402,7 +434,7 @@ function renderSlotCell(slot, itemMaps) {
   if (slot.category === "MissileLauncher") {
     const mHtml = slot.missileItem
       ? `<div class="compare-missile-sub">↳ ${slot.missileCount || 0}× S${slot.missileSize || "?"} ${escapeAttr(slot.missileItem.name)}</div>`
-      : `<div class="compare-missile-sub" style="color:var(--red-text);">↳ 飛彈已清空</div>`;
+      : `<div class="compare-missile-sub" style="color:var(--red-text);">↳ ${t("loadout.compare.missilesCleared")}</div>`;
     html += mHtml;
   }
   return html;
@@ -554,15 +586,15 @@ export function createCompareModalController(ctx) {
     // Header summaries
     const headL = $("compare-col-left-head");
     const headR = $("compare-col-right-head");
-    if (headL) headL.textContent = `${leftSnap.label}（${leftSnap.ship.name}）`;
-    if (headR) headR.textContent = `${rightSnap.label}（${rightSnap.ship.name}）`;
+    if (headL) headL.textContent = t("loadout.compare.headLabel", { label: leftSnap.label, ship: leftSnap.ship.name });
+    if (headR) headR.textContent = t("loadout.compare.headLabel", { label: rightSnap.label, ship: rightSnap.ship.name });
 
     const badgeEl = $("compare-ship-relation");
     if (badgeEl) {
       const same = leftSnap.ship.className === rightSnap.ship.className;
       badgeEl.textContent = same
-        ? `同艦船比較 · ${leftSnap.ship.name} · ${MODE_LABELS[compareMode] || compareMode}`
-        : `跨艦船比較 · ${leftSnap.ship.name} vs ${rightSnap.ship.name} · ${MODE_LABELS[compareMode] || compareMode}`;
+        ? t("loadout.compare.relationSame", { ship: leftSnap.ship.name, mode: getModeLabel(compareMode) })
+        : t("loadout.compare.relationCross", { left: leftSnap.ship.name, right: rightSnap.ship.name, mode: getModeLabel(compareMode) });
     }
 
     // KPI metric table
@@ -609,13 +641,13 @@ export function createCompareModalController(ctx) {
       if (slotWrap) slotWrap.classList.remove("hidden");
       if (slotNote) slotNote.classList.add("hidden");
       if (slotCountEl) {
-        slotCountEl.textContent = `${slotDiff.diffCount} / ${slotDiff.totalSlots} 個槽位有差異`;
+        slotCountEl.textContent = t("loadout.compare.slotDiffCount", { diff: slotDiff.diffCount, total: slotDiff.totalSlots });
       }
       if (slotBody) {
         slotBody.innerHTML = "";
         const visible = diffOnly ? slotDiff.rows.filter((r) => r.changed) : slotDiff.rows;
         if (!visible.length) {
-          slotBody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:20px;" class="meta-sub">兩套配裝在所有槽位與飛彈上完全一致。</td></tr>`;
+          slotBody.innerHTML = `<tr><td colspan="3" style="text-align:center;padding:20px;" class="meta-sub">${t("loadout.compare.slotsIdentical")}</td></tr>`;
         } else {
           for (const r of visible) {
             const tr = document.createElement("tr");
@@ -643,7 +675,7 @@ export function createCompareModalController(ctx) {
     compareMode = state.powerMode || "scm";
     const choices = pickDefaultChoices(presetRightId);
     if (!choices.length) {
-      showToast("請先選擇一艘艦船，或先儲存至少兩組配裝再進行比較。");
+      showToast(t("loadout.compare.toastSelectFirst"));
       return;
     }
     const chk = $("compare-diff-only");
@@ -653,6 +685,12 @@ export function createCompareModalController(ctx) {
   }
 
   function bindEvents() {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(LANG_CHANGED_EVENT, () => {
+        const el = $("compare-modal-backdrop");
+        if (el && (el.open || !el.classList.contains("hidden"))) renderCompareModal();
+      });
+    }
     const openBtn = $("btn-open-compare");
     if (openBtn) openBtn.onclick = () => openCompareModal();
     const closeBtn = $("btn-close-compare");

@@ -1,4 +1,5 @@
-import { getItemSourceBadges } from "./loadout-rules.js";
+import { getItemSourceBadges, getPresetDisplayName } from "./loadout-rules.js";
+import { t, LANG_CHANGED_EVENT } from "./i18n.js";
 import { extractShipSlots } from "./loadout-engine.js";
 import {
   saveSavedLoadouts, saveCart, snapshotLoadout, applySavedLoadoutToSlots
@@ -58,13 +59,31 @@ const ICON_X = '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fil
 export function createCartSavedController(ctx) {
   const { state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast, onCompareSaved } = ctx;
   const cloneJson = (v) => JSON.parse(JSON.stringify(v));
+  // Built-in preset names stored on saved records translate live; custom
+  // or renamed rule names display verbatim.
+  const savedRuleDisplayName = (rec) => getPresetDisplayName({
+    id: rec.ruleId, name: rec.ruleName || "--", builtin: !!rec.ruleId
+  });
+  // Persisted loot source labels may carry the other locale's short badge
+  // text; map the known tokens to the active locale at render time.
+  const localizeSourceLabel = (label) => String(label || t("loadout.tagLootOnly"))
+    .split(" / ")
+    .map((part) => ({
+      "商店可購": t("loadout.source.shop.short"),
+      "可製作": t("loadout.source.craftable.short"),
+      "其他掉落": t("loadout.source.other_loot.short"),
+      "原廠": t("loadout.source.stock.short"),
+      "僅原廠": t("loadout.source.stock_only.short"),
+      "掉落限定": t("loadout.tagLootOnly")
+    }[part] || part))
+    .join(" / ");
   let clearAllArmTimer = null;
   function disarmClearAll() {
     clearTimeout(clearAllArmTimer);
     clearAllArmTimer = null;
     const btn = $("btn-cart-clear-all");
     if (btn) {
-      btn.textContent = "清空購物車";
+      btn.textContent = t("loadout.cartClearAll");
       btn.classList.remove("is-armed");
       if (btn.dataset) delete btn.dataset.armed;
     }
@@ -89,7 +108,7 @@ function applySavedLoadout(rec) {
   if (!rec) return;
   const ship = state.ships.find((s) => s.className === rec.shipClass);
   if (!ship) {
-    showToast(`找不到艦船資料：${rec.shipName}`);
+    showToast(t("loadout.saved.shipNotFound", { name: rec.shipName }));
     return;
   }
   if (rec.ruleId && state.rules.some((r) => r.id === rec.ruleId)) {
@@ -106,13 +125,13 @@ function applySavedLoadout(rec) {
   renderAll();
   saveLastBuild();
   closeDialog($("saved-modal-backdrop"));
-  showToast(`已載入配裝「${rec.name}」`);
+  showToast(t("loadout.saved.toastLoaded", { name: rec.name }));
 }
 
 function openSavedModal(focusSaveInput = false) {
   if (state.ship) {
     const rule = getActiveRule();
-    $("saved-name-input").value = `${state.ship.name} · ${rule.name}`;
+    $("saved-name-input").value = `${state.ship.name} · ${getPresetDisplayName(rule)}`;
     $("saved-note-input").value = "";
   }
   $("saved-search").value = "";
@@ -142,28 +161,28 @@ function renderSavedModal() {
   const tbody = $("saved-tbody");
   tbody.innerHTML = "";
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;" class="meta-sub">${state.savedLoadouts.length ? "找不到符合條件的已儲存配裝。" : "尚未儲存任何配裝，請在上方輸入名稱並點擊「儲存目前配裝」。"}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;" class="meta-sub">${state.savedLoadouts.length ? t("loadout.saved.emptyNoMatch") : t("loadout.saved.emptyNone")}</td></tr>`;
     return;
   }
 
   for (const rec of list) {
     const tr = document.createElement("tr");
     const sum = rec.summary || {};
-    const modeLabel = { scm: "SCM", nav: "NAV", sneak_scm: "潛行 SCM", sneak_nav: "潛行 NAV" }[rec.powerMode] || "SCM";
+    const modeLabel = { scm: "SCM", nav: "NAV", sneak_scm: t("loadout.modeSneakScm"), sneak_nav: t("loadout.modeSneakNav") }[rec.powerMode] || "SCM";
     tr.innerHTML = `
       <td>
         <strong>${escapeAttr(rec.name)}</strong>
         ${rec.note ? `<div class="meta-sub">${escapeAttr(rec.note)}</div>` : ""}
       </td>
       <td><span class="pill pill-muted">${escapeAttr(rec.shipName)}</span></td>
-      <td class="meta-sub">${escapeAttr(rec.ruleName || "--")} · ${modeLabel}</td>
+      <td class="meta-sub">${escapeAttr(savedRuleDisplayName(rec))} · ${modeLabel}</td>
       <td class="mono meta-sub" style="color:var(--text);">DPS ${fmtNum(sum.sustainedDps || 0)} · SHD ${fmtNum(sum.shieldHp || 0)} · EM ${fmtNum(sum.estEm || 0)}</td>
       <td class="mono meta-sub">${formatIsoToLocal(rec.savedAt)}</td>
       <td style="text-align:right;white-space:nowrap;">
-        <button type="button" class="btn btn-primary btn-sm" data-saved-act="load">載入</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="compare" title="將目前配裝與此存檔並排比較">比較</button>
-        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="overwrite" title="用目前畫面上的艦船配裝覆寫此存檔">覆寫</button>
-        <button type="button" class="btn-cart-remove" data-saved-act="delete" title="刪除此配裝" aria-label="刪除此配裝" style="vertical-align:middle;margin-left:2px;">${ICON_X}</button>
+        <button type="button" class="btn btn-primary btn-sm" data-saved-act="load">${t("loadout.saved.load")}</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="compare" title="${escapeAttr(t("loadout.saved.compareTitle"))}">${t("loadout.saved.compare")}</button>
+        <button type="button" class="btn btn-secondary btn-sm" data-saved-act="overwrite" title="${escapeAttr(t("loadout.saved.overwriteTitle"))}">${t("loadout.saved.overwrite")}</button>
+        <button type="button" class="btn-cart-remove" data-saved-act="delete" title="${escapeAttr(t("loadout.saved.deleteTitle"))}" aria-label="${escapeAttr(t("loadout.saved.deleteTitle"))}" style="vertical-align:middle;margin-left:2px;">${ICON_X}</button>
       </td>
     `;
     tr.querySelector('[data-saved-act="load"]').onclick = () => applySavedLoadout(rec);
@@ -181,7 +200,7 @@ function renderSavedModal() {
       if (idx >= 0) state.savedLoadouts[idx] = updated;
       saveSavedLoadouts(state.savedLoadouts);
       renderSavedModal();
-      showToast(`已覆寫更新「${rec.name}」`, {
+      showToast(t("loadout.saved.toastOverwritten", { name: rec.name }), {
         onUndo: () => {
           state.savedLoadouts = cloneJson(snapshot);
           saveSavedLoadouts(state.savedLoadouts);
@@ -194,7 +213,7 @@ function renderSavedModal() {
       state.savedLoadouts = state.savedLoadouts.filter((x) => x.id !== rec.id);
       saveSavedLoadouts(state.savedLoadouts);
       renderSavedModal();
-      showToast(`已刪除配裝「${rec.name}」`, {
+      showToast(t("loadout.saved.toastDeleted", { name: rec.name }), {
         onUndo: () => {
           state.savedLoadouts = cloneJson(snapshot);
           saveSavedLoadouts(state.savedLoadouts);
@@ -217,7 +236,7 @@ function updateCartBadge() {
   if (!el) return;
   const remaining = state.cart.filter((c) => !c.installed).length;
   el.textContent = String(remaining);
-  el.title = `購物車共 ${state.cart.length} 項（尚餘 ${remaining} 項未安裝）`;
+  el.title = t("loadout.cart.badgeTitle", { total: state.cart.length, pending: remaining });
 }
 
 function upsertCartItem(entry, silent = false) {
@@ -230,10 +249,10 @@ function upsertCartItem(entry, silent = false) {
     existing.unitPrice = entry.unitPrice;
     existing.isLoot = entry.isLoot;
     existing.sourceLabel = entry.sourceLabel;
-    if (!silent) showToast(`已更新購物車：${entry.name}`);
+    if (!silent) showToast(t("loadout.cart.toastUpdated", { name: entry.name }));
   } else {
     state.cart.push(entry);
-    if (!silent) showToast(`已加入購物車：${entry.qty}× ${entry.name}`);
+    if (!silent) showToast(t("loadout.cart.toastAdded", { qty: entry.qty, name: entry.name }));
   }
   saveCart(state.cart);
   updateCartBadge();
@@ -274,10 +293,10 @@ function addLootEntryToCart(x, silent = false) {
     qty: x.qty || 1,
     isLoot: true,
     shop: "",
-    hub: "非商店／掉落取得",
+    hub: t("loadout.cart.lootHub"),
     location: "",
     unitPrice: 0,
-    sourceLabel: badges || "掉落限定",
+    sourceLabel: badges || t("loadout.tagLootOnly"),
     uuid: it.uuid || "",
     craftable: !!it.craftable,
     fyBpSlug: it.fyBpSlug || "",
@@ -289,14 +308,14 @@ function addLootEntryToCart(x, silent = false) {
 function addAllRouteToCart() {
   const route = state.lastRoute;
   if (!state.ship || (!route.lines.length && !route.lootItems.length)) {
-    showToast("目前採購清單為空");
+    showToast(t("loadout.cart.toastRouteEmpty"));
     return;
   }
   for (const l of route.lines) addShopLineToCart(l, true);
   for (const x of route.lootItems) addLootEntryToCart(x, true);
   const totalAdded = route.lines.length + route.lootItems.length;
   renderPowerAndKpis();
-  showToast(`已將 ${state.ship.name} 的 ${totalAdded} 項組件全部加入購物車！`);
+  showToast(t("loadout.cart.toastAllAdded", { ship: state.ship.name, count: totalAdded }));
 }
 
 function renderCartModal() {
@@ -313,18 +332,18 @@ function renderCartModal() {
 
   $("cart-summary-bar").innerHTML = `
     <div>
-      共 <strong>${totalItems}</strong> 項 · 已購買 <strong>${boughtCount}</strong> · 已安裝 <strong>${installedCount}</strong>
+      ${t("loadout.cart.summaryCounts", { total: totalItems, bought: boughtCount, installed: installedCount })}
     </div>
     <div>
-      尚需花費：<strong style="color:var(--amber);">${fmtNum(remainBudget)} aUEC</strong>
-      <span class="meta-sub" style="margin-left:8px;">（總預算 ${fmtNum(totalBudget)} aUEC）</span>
+      ${t("loadout.cart.summaryRemain")}<strong style="color:var(--amber);">${fmtNum(remainBudget)} aUEC</strong>
+      <span class="meta-sub" style="margin-left:8px;">${t("loadout.cart.summaryTotalBudget", { total: fmtNum(totalBudget) })}</span>
     </div>
   `;
 
   const tbody = $("cart-tbody");
   tbody.innerHTML = "";
   if (!state.cart.length) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:28px;" class="meta-sub">購物車目前是空的，請從「採購清單與預算」點擊「+ 加入」或「+ 全部加入購物車」。</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:28px;" class="meta-sub">${t("loadout.cart.empty")}</td></tr>`;
     return;
   }
 
@@ -337,8 +356,8 @@ function renderCartModal() {
   let lastGroup = null;
   for (const item of sorted) {
     const groupTitle = state.cartGroupBy === "ship"
-      ? `艦船：${item.shipName}`
-      : (item.isLoot ? "非商店／掉落取得" : `採購地點：${item.hub}`);
+      ? t("loadout.cart.groupShip", { name: item.shipName })
+      : (item.isLoot ? t("loadout.cart.lootHub") : t("loadout.cart.groupHub", { hub: item.hub }));
     if (groupTitle !== lastGroup) {
       lastGroup = groupTitle;
       const gTr = document.createElement("tr");
@@ -352,7 +371,7 @@ function renderCartModal() {
     const tr = document.createElement("tr");
     tr.className = isDone ? "cart-row-done" : "";
     const locHtml = item.isLoot
-      ? `<span class="src-badge src-qv">${escapeAttr(item.sourceLabel || "掉落限定")}</span>`
+      ? `<span class="src-badge src-qv">${escapeAttr(localizeSourceLabel(item.sourceLabel))}</span>`
       : `${escapeAttr(item.shop)} <span class="meta-sub">(${escapeAttr(item.location)})</span>`;
 
     const fullItem = state.itemMaps?.byName?.get(String(item.name || "").toLowerCase()) || null;
@@ -372,9 +391,9 @@ function renderCartModal() {
       <td>${cartCompHtml}</td>
       <td>${locHtml}</td>
       <td class="mono" style="text-align:right;">${item.isLoot ? "--" : fmtNum(subtotal)}</td>
-      <td class="cart-check-cell"><input type="checkbox" data-chk="bought" ${item.bought ? "checked" : ""} aria-label="已購買" /></td>
-      <td class="cart-check-cell"><input type="checkbox" data-chk="installed" ${item.installed ? "checked" : ""} aria-label="已安裝" /></td>
-      <td style="text-align:center;"><button type="button" class="btn-cart-remove" title="從購物車移除" aria-label="從購物車移除">${ICON_X}</button></td>
+      <td class="cart-check-cell"><input type="checkbox" data-chk="bought" ${item.bought ? "checked" : ""} aria-label="${escapeAttr(t("loadout.cart.boughtAria"))}" /></td>
+      <td class="cart-check-cell"><input type="checkbox" data-chk="installed" ${item.installed ? "checked" : ""} aria-label="${escapeAttr(t("loadout.cart.installedAria"))}" /></td>
+      <td style="text-align:center;"><button type="button" class="btn-cart-remove" title="${escapeAttr(t("loadout.cart.removeTitle"))}" aria-label="${escapeAttr(t("loadout.cart.removeTitle"))}">${ICON_X}</button></td>
     `;
 
     tr.querySelectorAll(".cart-qty-btn").forEach((b) => {
@@ -403,7 +422,7 @@ function renderCartModal() {
       saveCart(state.cart);
       renderCartModal();
       renderPowerAndKpis();
-      showToast(`已移除購物車項目「${item.name}」`, {
+      showToast(t("loadout.cart.toastRemoved", { name: item.name }), {
         onUndo: () => {
           state.cart = cloneJson(snapshot);
           saveCart(state.cart);
@@ -418,6 +437,21 @@ function renderCartModal() {
 }
 
 function bindEvents() {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(LANG_CHANGED_EVENT, () => {
+        updateSavedBadge();
+        updateCartBadge();
+        const savedEl = $("saved-modal-backdrop");
+        if (savedEl && (savedEl.open || !savedEl.classList.contains("hidden"))) renderSavedModal();
+        const cartEl = $("cart-modal-backdrop");
+        if (cartEl && (cartEl.open || !cartEl.classList.contains("hidden"))) {
+          renderCartModal();
+          const clearBtn = $("btn-cart-clear-all");
+          if (clearBtn?.dataset?.armed) clearBtn.textContent = t("loadout.cart.clearAllArmed");
+          else disarmClearAll();
+        }
+      });
+    }
     $("btn-open-saved").onclick = () => openSavedModal(false);
     $("btn-quick-save-loadout").onclick = () => openSavedModal(true);
     $("btn-close-saved").onclick = () => closeDialog($("saved-modal-backdrop"));
@@ -432,7 +466,7 @@ function bindEvents() {
       saveSavedLoadouts(state.savedLoadouts);
       $("saved-note-input").value = "";
       renderSavedModal();
-      showToast(`已儲存配裝「${snap.name}」`);
+      showToast(t("loadout.saved.toastSaved", { name: snap.name }));
     };
     $("btn-save-current-loadout").onclick = doSaveCurrent;
     $("saved-name-input").onkeydown = (e) => {
@@ -451,7 +485,7 @@ function bindEvents() {
       if (!f) return;
       try {
         const parsed = JSON.parse(await f.text());
-        if (!Array.isArray(parsed)) throw new Error("格式錯誤");
+        if (!Array.isArray(parsed)) throw new Error(t("loadout.common.invalidFormat"));
         const existingIds = new Set(state.savedLoadouts.map((x) => x.id));
         let added = 0;
         for (const item of parsed) {
@@ -465,9 +499,9 @@ function bindEvents() {
         }
         saveSavedLoadouts(state.savedLoadouts);
         renderSavedModal();
-        showToast(`已匯入 ${added} 組配裝`);
+        showToast(t("loadout.saved.toastImported", { count: added }));
       } catch (err) {
-        showToast(`匯入失敗：${err.message}`);
+        showToast(t("loadout.common.toastImportFailed", { msg: err.message }));
       }
       e.target.value = "";
     };
@@ -496,7 +530,7 @@ function bindEvents() {
       renderCartModal();
       renderPowerAndKpis();
       if (removed > 0) {
-        showToast(`已清除 ${removed} 項已安裝項目`, {
+        showToast(t("loadout.cart.toastClearedDone", { count: removed }), {
           onUndo: () => {
             state.cart = cloneJson(snapshot);
             saveCart(state.cart);
@@ -505,7 +539,7 @@ function bindEvents() {
           }
         });
       } else {
-        showToast("已清除 0 項已安裝項目");
+        showToast(t("loadout.cart.toastClearedDone", { count: 0 }));
       }
     };
     $("btn-cart-clear-all").onclick = (e) => {
@@ -513,7 +547,7 @@ function bindEvents() {
       const btn = e.currentTarget;
       if (!btn.dataset.armed) {
         btn.dataset.armed = "1";
-        btn.textContent = "再點一次確認清空";
+        btn.textContent = t("loadout.cart.clearAllArmed");
         btn.classList.add("is-armed");
         clearTimeout(clearAllArmTimer);
         clearAllArmTimer = setTimeout(disarmClearAll, 4000);
@@ -525,7 +559,7 @@ function bindEvents() {
       saveCart(state.cart);
       renderCartModal();
       renderPowerAndKpis();
-      showToast("已清空購物車", {
+      showToast(t("loadout.cart.toastClearedAll"), {
         onUndo: () => {
           state.cart = cloneJson(snapshot);
           saveCart(state.cart);
@@ -538,10 +572,10 @@ function bindEvents() {
       try {
         await navigator.clipboard.writeText(buildCartPendingText(state.cart));
       } catch {
-        showToast("無法存取剪貼簿，請手動複製");
+        showToast(t("loadout.cart.toastClipboardFailed"));
         return;
       }
-      showToast("已複製待採購／待安裝清單！");
+      showToast(t("loadout.cart.toastCopiedList"));
     };
 }
 

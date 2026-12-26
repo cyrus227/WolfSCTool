@@ -1,6 +1,8 @@
 // Erkul Bookmarklet Export (100% pure static, pure in-process module)
 
 import { simulatePower, computeHeadlineStats } from "./loadout-engine.js";
+import { getPresetDisplayName } from "./loadout-rules.js";
+import { t, localizeSlotLabel } from "./i18n.js";
 
 export const ERKUL_BM_VERSION = 5;
 export const ERKUL_BM_VER_KEY = "wolfsctool_erkul_bm_ver";
@@ -20,7 +22,7 @@ export function buildErkulExportPayload({ ship, slots, itemMaps, rule, powerMode
         idx: catIdx,
         size: s.size,
         control: s.control || "",
-        label: s.label,
+        label: localizeSlotLabel(s.label),
         stock: s.stockItem?.name || "",
         target: s.removed ? "" : (s.item?.name || ""),
         removed: !!s.removed,
@@ -33,7 +35,7 @@ export function buildErkulExportPayload({ ship, slots, itemMaps, rule, powerMode
         idx: catIdx,
         size: s.missileSize || 1,
         control: "",
-        label: `${s.label} 飛彈`,
+        label: t("loadout.erkul.missileSuffix", { label: localizeSlotLabel(s.label) }),
         stock: s.stockMissile?.name || "",
         target: s.missileItem ? s.missileItem.name : "",
         removed: !s.missileItem,
@@ -86,7 +88,7 @@ export function buildErkulExportPayload({ ship, slots, itemMaps, rule, powerMode
           bulk: true,
           count: groupMatches.length,
           stocks,
-          label: `${ch.label.replace(/\s*#\d+/, "")} (全部 S${ch.size} ×${groupMatches.length})`
+          label: t("loadout.erkul.bulkLabel", { label: ch.label.replace(/\s*#\d+/, ""), size: ch.size, count: groupMatches.length })
         });
       }
     } else {
@@ -100,7 +102,7 @@ export function buildErkulExportPayload({ ship, slots, itemMaps, rule, powerMode
     const ctrl = s.control ? `[${s.control}]` : "";
     const cur = s.removed ? "REMOVED" : (s.item?.name || "--");
     const m = s.category === "MissileLauncher" ? ` (${s.missileItem ? (s.missileCount || 0) : 0}x ${s.missileItem?.name || "REMOVED"})` : "";
-    return `S${s.size}${ctrl} ${s.label}: ${cur}${m}`;
+    return `S${s.size}${ctrl} ${localizeSlotLabel(s.label)}: ${cur}${m}`;
   });
   return {
     v: 2,
@@ -125,7 +127,7 @@ export function buildErkulExportPayload({ ship, slots, itemMaps, rule, powerMode
       wpnEffPct: stats.hasEnergyCap ? stats.wpnEffPct : null
     },
     debug: {
-      rule: rule.name,
+      rule: getPresetDisplayName(rule),
       pips: sim.pips,
       max: sim.max,
       used: sim.used,
@@ -139,24 +141,86 @@ export function buildErkulExportPayload({ ship, slots, itemMaps, rule, powerMode
 }
 
 export function buildErkulBookmarkletHref() {
-  const fn = async () => {
+  // Localized strings are pre-built here and injected as a JSON argument:
+  // the serialized runner below must stay self-contained for external
+  // execution on erkul.games, so it never calls t() itself.
+  const I18N = {
+    wrongSite: t("loadout.erkul.bm.wrongSite"),
+    pastePrompt: t("loadout.erkul.bm.pastePrompt"),
+    noData: t("loadout.erkul.bm.noData"),
+    badFormat: t("loadout.erkul.bm.badFormat"),
+    copyTitle: t("loadout.erkul.bm.copyTitle"),
+    copied: t("loadout.erkul.bm.copied"),
+    updateWarn: t("loadout.erkul.bm.updateWarn"),
+    selectingShip: t("loadout.erkul.bm.selectingShip"),
+    switchedShip: t("loadout.erkul.bm.switchedShip"),
+    shipNotFound: t("loadout.erkul.bm.shipNotFound"),
+    alreadyShip: t("loadout.erkul.bm.alreadyShip"),
+    resetDone: t("loadout.erkul.bm.resetDone"),
+    shipMenuNotFound: t("loadout.erkul.bm.shipMenuNotFound"),
+    skippedRemoved: t("loadout.erkul.bm.skippedRemoved"),
+    removeWord: t("loadout.erkul.bm.removeWord"),
+    slotNotFound: t("loadout.erkul.bm.slotNotFound"),
+    dialogOpenFailed: t("loadout.erkul.bm.dialogOpenFailed"),
+    manualRemove: t("loadout.erkul.bm.manualRemove"),
+    manualApply: t("loadout.erkul.bm.manualApply"),
+    visibleSample: t("loadout.erkul.bm.visibleSample"),
+    removedDone: t("loadout.erkul.bm.removedDone"),
+    appliedDone: t("loadout.erkul.bm.appliedDone"),
+    bulkSuffix: t("loadout.erkul.bm.bulkSuffix"),
+    expandWeapons: t("loadout.erkul.bm.expandWeapons"),
+    expandMissiles: t("loadout.erkul.bm.expandMissiles"),
+    powerSynced: t("loadout.erkul.bm.powerSynced"),
+    doneComparing: t("loadout.erkul.bm.doneComparing"),
+    metricSustained: t("loadout.colSustainedDps"),
+    metricBurst: t("loadout.colBurstDps"),
+    metricAlpha: t("loadout.colAlpha"),
+    metricShieldHp: t("loadout.erkul.bm.metricShieldHp"),
+    metricShieldRegen: t("loadout.erkul.bm.metricShieldRegen"),
+    metricMissileDmg: t("loadout.erkul.bm.metricMissileDmg"),
+    metricQtRange: t("loadout.erkul.bm.metricQtRange"),
+    metricTotalGen: t("loadout.erkul.bm.metricTotalGen"),
+    metricCooling: t("loadout.erkul.bm.metricCooling"),
+    metricCapEff: t("loadout.erkul.bm.metricCapEff"),
+    metricEstEm: t("loadout.erkul.bm.metricEstEm"),
+    metricEstIr: t("loadout.erkul.bm.metricEstIr"),
+    metricCs: t("loadout.erkul.bm.metricCs"),
+    reportTitle: t("loadout.erkul.bm.reportTitle"),
+    reportHeader: t("loadout.erkul.bm.reportHeader"),
+    statusMatch: t("loadout.erkul.bm.statusMatch"),
+    verifyTitle: t("loadout.erkul.bm.verifyTitle"),
+    reverify: t("loadout.erkul.bm.reverify"),
+    copyReport: t("loadout.erkul.bm.copyReport"),
+    debugTitle: t("loadout.erkul.bm.debugTitle"),
+    colItem: t("loadout.erkul.bm.colItem"),
+    colResult: t("loadout.erkul.bm.colResult"),
+    verifyHint: t("loadout.erkul.bm.verifyHint"),
+    copiedBtn: t("loadout.erkul.bm.copiedBtn"),
+    copyReportPrompt: t("loadout.erkul.bm.copyReportPrompt"),
+    issueHeader: t("loadout.erkul.bm.issueHeader"),
+    allMatch: t("loadout.erkul.bm.allMatch"),
+    noIssues: t("loadout.erkul.bm.noIssues"),
+    debugPrompt: t("loadout.erkul.bm.debugPrompt")
+  };
+  const fn = async (I18N) => {
+    const fmt = (tpl, vars) => String(tpl).replace(/\{(\w+)\}/g, (m, k) => (vars && k in vars ? String(vars[k]) : m));
     const PFX = "WOLFSCTOOL_ERKUL:";
     const BM_VER = 5;
     if (!location.hostname.includes("erkul.games")) {
-      alert("請先前往 https://erkul.games/calculator 再點擊此書籤小工具！");
+      alert(I18N.wrongSite);
       return;
     }
     let raw = "";
     try { raw = await navigator.clipboard.readText(); } catch {}
     if (!raw || !raw.startsWith(PFX)) {
-      raw = prompt("請按 Ctrl+V 貼上從 WolfSCTool 複製的匯入資料（以 WOLFSCTOOL_ERKUL: 開頭）：") || "";
+      raw = prompt(I18N.pastePrompt) || "";
     }
     if (!raw.startsWith(PFX)) {
-      alert("剪貼簿中沒有找到 WolfSCTool 匯入資料，請先在 WolfSCTool 點擊「複製配裝並開啟 Erkul」。");
+      alert(I18N.noData);
       return;
     }
     let data;
-    try { data = JSON.parse(raw.slice(PFX.length)); } catch { alert("匯入資料格式錯誤"); return; }
+    try { data = JSON.parse(raw.slice(PFX.length)); } catch { alert(I18N.badFormat); return; }
 
     const old = document.getElementById("wolf-erkul-hud");
     if (old) old.remove();
@@ -176,8 +240,8 @@ export function buildErkulBookmarkletHref() {
       d.textContent = msg;
       if (copyTxt) {
         d.style.cursor = "pointer";
-        d.title = "點擊複製組件名稱";
-        d.onclick = () => { navigator.clipboard.writeText(copyTxt); d.textContent = "📋 已複製：" + copyTxt; };
+        d.title = I18N.copyTitle;
+        d.onclick = () => { navigator.clipboard.writeText(copyTxt); d.textContent = fmt(I18N.copied, { name: copyTxt }); };
       }
       logBox.appendChild(d);
       if (hudBody) hudBody.scrollTop = hudBody.scrollHeight;
@@ -186,7 +250,7 @@ export function buildErkulBookmarkletHref() {
     if (Number(data.bmVersion || 1) > BM_VER) {
       const warn = document.createElement("div");
       warn.style.cssText = "padding:6px 8px;border-radius:6px;background:rgba(245,158,11,0.18);border:1px solid #f59e0b;color:#fde68a;font-weight:600;margin-bottom:4px;";
-      warn.textContent = `🔔 書籤小工具已更新（目前 v${BM_VER} → 最新 v${data.bmVersion}）！請回 WolfSCTool「匯出到 Erkul ↗」重新拖曳安裝新版書籤。`;
+      warn.textContent = fmt(I18N.updateWarn, { current: BM_VER, latest: data.bmVersion });
       logBox.appendChild(warn);
       logLines.push(warn.textContent);
     }
@@ -222,7 +286,7 @@ export function buildErkulBookmarkletHref() {
     };
 
     /* 1. Select Ship */
-    addLog(`🚀 選取艦船：${data.ship}...`);
+    addLog(fmt(I18N.selectingShip, { ship: data.ship }));
     const shipInput = document.querySelector("erkul-ship-selection input.p-autocomplete-input[role='combobox']");
     if (shipInput) {
       if (norm(shipInput.placeholder) !== norm(data.ship)) {
@@ -241,13 +305,13 @@ export function buildErkulBookmarkletHref() {
           document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
           shipInput.blur();
           await wait(250);
-          addLog(`✅ 已切換艦船：${data.ship}`);
+          addLog(fmt(I18N.switchedShip, { ship: data.ship }));
         } else {
           shipInput.blur();
-          addLog(`⚠️ 找不到艦船「${data.ship}」，請手動選取（點擊複製）`, data.ship);
+          addLog(fmt(I18N.shipNotFound, { ship: data.ship }), data.ship);
         }
       } else {
-        addLog(`✅ 目前已是艦船：${data.ship}`);
+        addLog(fmt(I18N.alreadyShip, { ship: data.ship }));
         const shareBtn = [...document.querySelectorAll("button")].find((b) => norm(b.textContent) === "share");
         const actCard = shareBtn?.closest(".p-card, section, div.actions, [class*='action']") || shareBtn?.parentElement?.parentElement;
         const rstBtn = actCard
@@ -258,11 +322,11 @@ export function buildErkulBookmarkletHref() {
           await wait(160);
           rstBtn.click();
           await wait(500);
-          addLog("↺ 已自動連點兩次 Reset 還原原廠配裝");
+          addLog(I18N.resetDone);
         }
       }
     } else {
-      addLog(`⚠️ 找不到艦船選單，請確認目前在 erkul.games/calculator`, data.ship);
+      addLog(I18N.shipMenuNotFound, data.ship);
     }
 
     /* 2. Apply changes in two phases:
@@ -322,13 +386,13 @@ export function buildErkulBookmarkletHref() {
           }
           if (!card && pass > 0) break; /* Bulk already finished all matching groups */
           if (!card && ch.removed) {
-            addLog(`⏭️ 已移除或略過：${ch.label}`);
+            addLog(fmt(I18N.skippedRemoved, { label: ch.label }));
             break;
           }
           if (!card && ch.cat !== "WeaponGun" && cards[ch.idx]) card = cards[ch.idx];
           if (!card && ch.cat !== "WeaponGun" && cards[0]) card = cards[0];
           if (!card) {
-            addLog(`⚠️ 找不到槽位 ${ch.label} → ${ch.removed ? "移除" : ch.target}`, ch.target || ch.stock);
+            addLog(fmt(I18N.slotNotFound, { label: ch.label, target: ch.removed ? I18N.removeWord : ch.target }), ch.target || ch.stock);
             break;
           }
 
@@ -338,7 +402,7 @@ export function buildErkulBookmarkletHref() {
           card.click();
           const dlg = await waitDialogOpen();
           if (!dlg) {
-            addLog(`⚠️ 無法開啟換件視窗：${ch.label}`, ch.target || ch.stock);
+            addLog(fmt(I18N.dialogOpenFailed, { label: ch.label }), ch.target || ch.stock);
             break;
           }
 
@@ -361,7 +425,7 @@ export function buildErkulBookmarkletHref() {
             } else {
               await closeDialog();
               await waitDialogClosed();
-              addLog(`⚠️ 請手動移除：${ch.label}`);
+              addLog(fmt(I18N.manualRemove, { label: ch.label }));
               break;
             }
             continue;
@@ -408,16 +472,16 @@ export function buildErkulBookmarkletHref() {
             const sample = [...dlg.querySelectorAll("tr.swap-body-row span.swap-row-name")].slice(0, 3).map((x) => x.textContent.trim()).join(", ");
             await closeDialog();
             await waitDialogClosed();
-            addLog(`⚠️ 請手動套用：${ch.target}（點擊複製）${sample ? ` [可見: ${sample}]` : ""}`, ch.target);
+            addLog(fmt(I18N.manualApply, { target: ch.target, sample: sample ? fmt(I18N.visibleSample, { sample }) : "" }), ch.target);
             break;
           }
         }
 
         if (appliedPasses > 0) {
           if (ch.removed) {
-            addLog(`✅ 已移除：${ch.label}${ch.bulk ? `（批次 ${appliedPasses} 次）` : ""}`);
+            addLog(fmt(I18N.removedDone, { label: ch.label, bulk: ch.bulk ? fmt(I18N.bulkSuffix, { count: appliedPasses }) : "" }));
           } else {
-            addLog(`✅ ${ch.label} → ${ch.target}${ch.bulk ? `（批次 ${appliedPasses} 次）` : ""}`);
+            addLog(fmt(I18N.appliedDone, { label: ch.label, target: ch.target, bulk: ch.bulk ? fmt(I18N.bulkSuffix, { count: appliedPasses }) : "" }));
           }
         }
       }
@@ -437,13 +501,13 @@ export function buildErkulBookmarkletHref() {
     }
     if (indivWpnChanges.length) {
       if (await clickPanelBtn("erkul-weapon-panel", ["expand all", "expand weapons"])) {
-        addLog("📂 已展開武器群組槽位");
+        addLog(I18N.expandWeapons);
       }
       await applyChangeList(indivWpnChanges);
     }
     if (indivMslChanges.length) {
       if (await clickPanelBtn("erkul-missile-panel", ["expand all", "expand missiles"])) {
-        addLog("📂 已展開飛彈群組槽位");
+        addLog(I18N.expandMissiles);
       }
       await applyChangeList(indivMslChanges);
     }
@@ -531,10 +595,10 @@ export function buildErkulBookmarkletHref() {
       for (const m of mapped) {
         if (getColNum(m.col) < m.tgt) await setColVal(m.col, m.tgt);
       }
-      addLog("⚡ 已自動同步電力模式與各系統電力格數");
+      addLog(I18N.powerSynced);
     }
 
-    addLog("🎉 換件完成！正在比對 WolfSCTool 與 Erkul 數值...");
+    addLog(I18N.doneComparing);
 
     /* 3. Live Stats Verification against WolfSCTool expected values */
     const verifyBox = hud.querySelector("#wolf-hud-verify");
@@ -639,24 +703,24 @@ export function buildErkulBookmarkletHref() {
       const er = readErkulStats();
       const expCs = Array.isArray(ex.cs) ? ex.cs[er.csAxisIdx] : null;
       const checks = [
-        { label: "持續 DPS", w: ex.sustainedDps, e: er.sustainedDps, unit: "" },
-        { label: "爆發 DPS", w: ex.burstDps, e: er.burstDps, unit: "" },
-        ...(ex.alpha != null ? [{ label: "單發 Alpha", w: ex.alpha, e: er.alpha, unit: "" }] : []),
-        { label: "護盾 HP", w: ex.shieldHp, e: er.shieldHp, unit: "" },
-        { label: "護盾回充", w: ex.shieldRegen, e: er.shieldRegen, unit: "/s" },
-        { label: "飛彈總傷", w: ex.missileDmg, e: er.missileDmg, unit: "" },
-        ...(ex.qtRangeGm != null ? [{ label: "躍遷航程", w: ex.qtRangeGm, e: er.qtRangeGm, unit: " Gm", tol: 0.3 }] : []),
-        { label: "總發電量", w: ex.totalGen, e: er.totalGen, unit: "p" },
-        ...(ex.coolingLoadPct != null ? [{ label: "散熱負載", w: ex.coolingLoadPct, e: er.coolingLoadPct, unit: "%" }] : []),
+        { label: I18N.metricSustained, w: ex.sustainedDps, e: er.sustainedDps, unit: "" },
+        { label: I18N.metricBurst, w: ex.burstDps, e: er.burstDps, unit: "" },
+        ...(ex.alpha != null ? [{ label: I18N.metricAlpha, w: ex.alpha, e: er.alpha, unit: "" }] : []),
+        { label: I18N.metricShieldHp, w: ex.shieldHp, e: er.shieldHp, unit: "" },
+        { label: I18N.metricShieldRegen, w: ex.shieldRegen, e: er.shieldRegen, unit: "/s" },
+        { label: I18N.metricMissileDmg, w: ex.missileDmg, e: er.missileDmg, unit: "" },
+        ...(ex.qtRangeGm != null ? [{ label: I18N.metricQtRange, w: ex.qtRangeGm, e: er.qtRangeGm, unit: " Gm", tol: 0.3 }] : []),
+        { label: I18N.metricTotalGen, w: ex.totalGen, e: er.totalGen, unit: "p" },
+        ...(ex.coolingLoadPct != null ? [{ label: I18N.metricCooling, w: ex.coolingLoadPct, e: er.coolingLoadPct, unit: "%" }] : []),
         ...(ex.aimAssist != null ? [{ label: "Aim-Assist", w: ex.aimAssist, e: er.aimAssist, unit: "m" }] : []),
-        ...(ex.wpnEffPct != null ? [{ label: "電容效率", w: ex.wpnEffPct, e: er.wpnEffPct, unit: "%" }] : []),
-        { label: "預估 EM", w: ex.estEm, e: er.estEm, unit: "" },
-        { label: "預估 IR", w: ex.estIr, e: er.estIr, unit: "" },
-        { label: `截面積 ${er.csAxisTxt}`, w: expCs, e: er.cs, unit: "" }
+        ...(ex.wpnEffPct != null ? [{ label: I18N.metricCapEff, w: ex.wpnEffPct, e: er.wpnEffPct, unit: "%" }] : []),
+        { label: I18N.metricEstEm, w: ex.estEm, e: er.estEm, unit: "" },
+        { label: I18N.metricEstIr, w: ex.estIr, e: er.estIr, unit: "" },
+        { label: fmt(I18N.metricCs, { axis: er.csAxisTxt }), w: expCs, e: er.cs, unit: "" }
       ];
       let passCnt = 0;
       let warnCnt = 0;
-      const mdLines = [`### WolfSCTool vs Erkul 比對報告（${data.ship} · ${data.mode}）`, "| 項目 | WolfSCTool | Erkul | 狀態 |", "|---|---:|---:|---|"];
+      const mdLines = [fmt(I18N.reportTitle, { ship: data.ship, mode: data.mode }), I18N.reportHeader, "|---|---:|---:|---|"];
       const issueMdLines = [];
       const trs = checks.map((c) => {
         const wv = c.w;
@@ -673,7 +737,7 @@ export function buildErkulBookmarkletHref() {
           if (ok) {
             isOk = true;
             passCnt++;
-            status = "✅ 一致";
+            status = I18N.statusMatch;
             color = "#4ade80";
           } else {
             warnCnt++;
@@ -689,15 +753,15 @@ export function buildErkulBookmarkletHref() {
         if (!isOk) issueMdLines.push(rowMd);
         return `<tr style="border-top:1px solid #2a3040;"><td style="padding:3px 4px;">${c.label}</td><td style="padding:3px 4px;text-align:right;font-family:monospace;">${wStr}</td><td style="padding:3px 4px;text-align:right;font-family:monospace;">${eStr}</td><td style="padding:3px 4px;text-align:right;color:${color};white-space:nowrap;">${status}</td></tr>`;
       }).join("");
-      verifyBox.innerHTML = `<div style="background:#111318;border:1px solid #2d3548;border-radius:8px;padding:8px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;">📊 數值比對（✅ ${passCnt} / ⚠️ ${warnCnt}）</strong><div style="display:flex;gap:4px;"><button id="wolf-btn-reverify" style="background:#282c37;color:#e2e8f0;border:1px solid #3f475c;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">🔄 重新比對</button><button id="wolf-btn-copy-cmp" style="background:#4f46e5;color:#fff;border:0;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">📋 複製報告</button><button id="wolf-btn-copy-dbg" style="background:#334155;color:#fde68a;border:1px solid #475569;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;" title="複製含電力格數、組件與換件紀錄的完整除錯報告">🐛 Debug</button></div></div><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="color:#94a3b8;text-align:left;"><th style="padding:2px 4px;">項目</th><th style="padding:2px 4px;text-align:right;">Wolf</th><th style="padding:2px 4px;text-align:right;">Erkul</th><th style="padding:2px 4px;text-align:right;">結果</th></tr></thead><tbody>${trs}</tbody></table><div style="margin-top:5px;font-size:10px;color:#94a3b8;">提示：若電力格數或 SCM/NAV 模式與 WolfSCTool 不同，調整後點「🔄 重新比對」即可更新。</div></div>`;
+      verifyBox.innerHTML = `<div style="background:#111318;border:1px solid #2d3548;border-radius:8px;padding:8px;"><div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:6px;flex-wrap:wrap;"><strong style="font-size:12px;">${fmt(I18N.verifyTitle, { pass: passCnt, warn: warnCnt })}</strong><div style="display:flex;gap:4px;"><button id="wolf-btn-reverify" style="background:#282c37;color:#e2e8f0;border:1px solid #3f475c;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">${I18N.reverify}</button><button id="wolf-btn-copy-cmp" style="background:#4f46e5;color:#fff;border:0;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;">${I18N.copyReport}</button><button id="wolf-btn-copy-dbg" style="background:#334155;color:#fde68a;border:1px solid #475569;border-radius:5px;padding:2px 7px;cursor:pointer;font-size:11px;" title="${I18N.debugTitle}">🐛 Debug</button></div></div><table style="width:100%;border-collapse:collapse;font-size:11px;"><thead><tr style="color:#94a3b8;text-align:left;"><th style="padding:2px 4px;">${I18N.colItem}</th><th style="padding:2px 4px;text-align:right;">Wolf</th><th style="padding:2px 4px;text-align:right;">Erkul</th><th style="padding:2px 4px;text-align:right;">${I18N.colResult}</th></tr></thead><tbody>${trs}</tbody></table><div style="margin-top:5px;font-size:10px;color:#94a3b8;">${I18N.verifyHint}</div></div>`;
       verifyBox.querySelector("#wolf-btn-reverify").onclick = () => renderVerify();
       verifyBox.querySelector("#wolf-btn-copy-cmp").onclick = async () => {
         try {
           await navigator.clipboard.writeText(mdLines.join("\n"));
-          verifyBox.querySelector("#wolf-btn-copy-cmp").textContent = "✅ 已複製";
-          setTimeout(() => { const b = verifyBox.querySelector("#wolf-btn-copy-cmp"); if (b) b.textContent = "📋 複製報告"; }, 1800);
+          verifyBox.querySelector("#wolf-btn-copy-cmp").textContent = I18N.copiedBtn;
+          setTimeout(() => { const b = verifyBox.querySelector("#wolf-btn-copy-cmp"); if (b) b.textContent = I18N.copyReport; }, 1800);
         } catch {
-          prompt("請手動複製比對報告：", mdLines.join("\n"));
+          prompt(I18N.copyReportPrompt, mdLines.join("\n"));
         }
       };
       verifyBox.querySelector("#wolf-btn-copy-dbg").onclick = async () => {
@@ -710,8 +774,8 @@ export function buildErkulBookmarkletHref() {
         const dbgLines = [
           `### WolfSCTool vs Erkul Debug（${data.ship} · ${data.mode} · ✅ ${passCnt} / ⚠️ ${warnCnt}）`,
           ...(issueMdLines.length
-            ? ["| 異常項目 | WolfSCTool | Erkul | 狀態 |", "|---|---:|---:|---|", ...issueMdLines]
-            : ["- 全部比對項目皆一致"]),
+            ? [I18N.issueHeader, "|---|---:|---:|---|", ...issueMdLines]
+            : [I18N.allMatch]),
           "",
           "#### Debug Context",
           `- Rule: ${dbg.rule || "--"} | Mode: ${data.mode || "--"}`,
@@ -726,14 +790,14 @@ export function buildErkulBookmarkletHref() {
           ...(dbg.loadout || []).map((x) => `- ${x}`),
           "",
           "#### Bookmarklet Issues",
-          ...(issueLogs.length ? issueLogs.map((x) => `- ${x}`) : ["- (無異常，全部換件成功)"])
+          ...(issueLogs.length ? issueLogs.map((x) => `- ${x}`) : [I18N.noIssues])
         ];
         try {
           await navigator.clipboard.writeText(dbgLines.join("\n"));
-          verifyBox.querySelector("#wolf-btn-copy-dbg").textContent = "✅ 已複製";
+          verifyBox.querySelector("#wolf-btn-copy-dbg").textContent = I18N.copiedBtn;
           setTimeout(() => { const b = verifyBox.querySelector("#wolf-btn-copy-dbg"); if (b) b.textContent = "🐛 Debug"; }, 1800);
         } catch {
-          prompt("請手動複製 Debug 報告：", dbgLines.join("\n"));
+          prompt(I18N.debugPrompt, dbgLines.join("\n"));
         }
       };
       if (hudBody) hudBody.scrollTop = hudBody.scrollHeight;
@@ -742,5 +806,5 @@ export function buildErkulBookmarkletHref() {
     renderVerify();
   };
   const compact = fn.toString().replace(/\s*\n\s*/g, " ");
-  return `javascript:(${compact})();`;
+  return `javascript:(${compact})(${JSON.stringify(I18N)});`;
 }
