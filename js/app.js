@@ -6,6 +6,12 @@ import { readLocalizationFromDirHandle, readLocalizationFromFileList, buildLocal
 import { startVersionWatcher } from "./version-check.js";
 import { compileContractRewardsCatalog } from "./dashboard-rewards.js";
 import { createDashboardRenderer } from "./dashboard-render.js";
+import { initI18n, toggleLang, t, applyDomI18n, translateCoreToken } from "./i18n.js";
+
+// Resolve language (saved preference -> browser locale) and announce it so
+// the classic-script Wolf MFD panel re-renders in the same language.
+initI18n();
+applyDomI18n();
 
 let DATA = null;
 let dirHandle = null;
@@ -53,8 +59,8 @@ function formatIsoToLocal(iso) {
 
 function formatDuration(mins) {
   const m = Math.round(mins || 0);
-  if (m < 60) return `${m} 分鐘`;
-  return `${Math.floor(m / 60)} 小時 ${m % 60} 分`;
+  if (m < 60) return t("duration.minutes", { m });
+  return t("duration.hoursMinutes", { h: Math.floor(m / 60), m: m % 60 });
 }
 
 function escapeHtml(str) {
@@ -83,7 +89,10 @@ async function applyLocalizationInfo(iniInfo) {
   currentLocSig = locIndex ? sig : "";
 }
 
+let connectionState = { state: "disconnected", folderName: "" };
+
 function updateConnectionUi(state, folderName = "") {
+  connectionState = { state, folderName };
   const badge = $("watch-badge");
   const banner = $("connect-banner");
   const btnConn = $("btn-connect");
@@ -93,40 +102,38 @@ function updateConnectionUi(state, folderName = "") {
 
   if (state === "connected") {
     const watching = $("toggle-auto-watch").checked;
-    badge.textContent = watching ? `● 已連線 ${folderName}（自動監控中）` : `● 已連線 ${folderName}`;
+    badge.textContent = watching ? t("badge.connectedWatching", { folder: folderName }) : t("badge.connected", { folder: folderName });
     badge.className = "pill pill-green";
     banner.classList.add("hidden");
-    btnConn.textContent = "切換資料夾";
+    btnConn.textContent = t("btn.switchFolder");
     btnConn.className = "btn btn-secondary";
     btnSync.classList.remove("hidden");
     btnFull.classList.remove("hidden");
     watchWrap.classList.remove("hidden");
   } else if (state === "needs-permission") {
-    badge.textContent = `待授權：${folderName}`;
+    badge.textContent = t("badge.needsPermission", { folder: folderName });
     badge.className = "pill pill-amber";
     banner.classList.remove("hidden");
-    $("connect-banner-title").textContent = `已記住先前的資料夾（${folderName}）`;
-    $("connect-banner-desc").innerHTML = "瀏覽器安全規定每次重新開啟分頁需點擊一次以恢復讀取權限。點擊右側按鈕即可立刻同步最新 <code>Game.log</code> 並啟用 5 分鐘自動監控。";
-    $("btn-banner-action").textContent = "恢復資料夾連線並同步";
-    btnConn.textContent = "恢復資料夾連線";
+    $("connect-banner-title").textContent = t("banner.rememberedTitle", { folder: folderName });
+    $("connect-banner-desc").innerHTML = t("banner.permissionDesc");
+    $("btn-banner-action").textContent = t("banner.resumeSync");
+    btnConn.textContent = t("btn.resumeFolder");
     btnConn.className = "btn btn-primary";
     btnSync.classList.add("hidden");
     btnFull.classList.add("hidden");
     watchWrap.classList.add("hidden");
   } else {
-    badge.textContent = cachedFileEntries.length > 0 ? "離線快取模式" : "未連線資料夾";
+    badge.textContent = cachedFileEntries.length > 0 ? t("badge.offlineCache") : t("badge.notConnected");
     badge.className = "pill pill-muted";
     if (cachedFileEntries.length === 0) {
       banner.classList.remove("hidden");
-      $("connect-banner-title").textContent = "尚未連線 Star Citizen LIVE 資料夾";
-      $("connect-banner-desc").innerHTML = supportsFsApi
-        ? "請點擊右側按鈕選擇你的 <code>StarCitizen\\LIVE</code> 資料夾（包含 <code>Game.log</code> 與 <code>logbackups</code>）。檔案只會在本機瀏覽器解析並快取於 IndexedDB，完全不會上傳。"
-        : "目前瀏覽器不支援自動資料夾監控（建議使用 Chrome / Edge），但你仍可點擊右側按鈕直接選取 <code>LIVE</code> 資料夾匯入所有 log！";
-      $("btn-banner-action").textContent = supportsFsApi ? "選擇 LIVE 資料夾" : "匯入 LIVE 資料夾";
+      $("connect-banner-title").textContent = t("banner.notConnectedTitle");
+      $("connect-banner-desc").innerHTML = supportsFsApi ? t("banner.descFs") : t("banner.descFallback");
+      $("btn-banner-action").textContent = supportsFsApi ? t("btn.selectLive") : t("btn.importLive");
     } else {
       banner.classList.add("hidden");
     }
-    btnConn.textContent = supportsFsApi ? "選擇 LIVE 資料夾" : "匯入 LIVE 資料夾";
+    btnConn.textContent = supportsFsApi ? t("btn.selectLive") : t("btn.importLive");
     btnConn.className = "btn btn-primary";
     btnSync.classList.add("hidden");
     btnFull.classList.add("hidden");
@@ -207,7 +214,7 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
       }
 
       if (!silent && (newlyParsed % 5 === 0 || total > 10)) {
-        showToast(`正在解析 Log（${i + 1} / ${total}）：${file.name}...`, "warn");
+        showToast(t("toast.parsing", { i: i + 1, total, name: file.name }), "warn");
       }
 
       const parsed = await parseSingleLogFile(file, locIndex);
@@ -240,16 +247,16 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
 
     const sec = ((performance.now() - t0) / 1000).toFixed(2);
     const locNote = locIndex && locIndex.mappedContracts > 0
-      ? `｜語言包 ${locIndex.lang}（對照 ${locIndex.mappedContracts} 任務）`
+      ? t("toast.locNote", { lang: locIndex.lang, count: locIndex.mappedContracts })
       : "";
     if (!silent || newlyParsed > 0) {
       showToast(
-        `同步完成（${sec} 秒）：共 ${total} 份 log（略過 ${skipped} 份舊備份、解析 ${newlyParsed} 份）｜藍圖目錄 ${bpCatalog ? bpCatalog.count : 0} 筆${locNote}`,
+        t("toast.syncDone", { sec, total, skipped, parsed: newlyParsed, count: bpCatalog ? bpCatalog.count : 0, loc: locNote }),
         "ok"
       );
     }
   } catch (err) {
-    showToast("同步失敗：" + err.message, "err");
+    showToast(t("toast.syncFailed", { msg: translateCoreToken(err.message) }), "err");
   } finally {
     isSyncing = false;
     $("btn-sync").disabled = false;
@@ -263,7 +270,7 @@ async function syncFromConnectedHandle(opts = {}) {
   if (iniInfo) await applyLocalizationInfo(iniInfo);
   const files = await collectFilesFromHandle(dirHandle);
   if (files.length === 0) {
-    showToast("在所選資料夾內找不到 Game.log 或 logbackups/*.log，請確認選擇的是 StarCitizen\\LIVE 資料夾。", "warn");
+    showToast(t("toast.noLogs"), "warn");
     return;
   }
   await syncFileList(files, opts);
@@ -314,7 +321,7 @@ async function openNativeFolderPicker() {
     startAutoWatch();
   } catch (err) {
     if (err && err.name === "AbortError") return;
-    showToast("無法存取資料夾：" + err.message, "err");
+    showToast(t("toast.folderFailed", { msg: translateCoreToken(err.message) }), "err");
   }
 }
 
@@ -338,7 +345,7 @@ async function connectDirectory(pickNew = false) {
     await openNativeFolderPicker();
   } catch (err) {
     if (err && err.name === "AbortError") return;
-    showToast("無法存取資料夾：" + err.message, "err");
+    showToast(t("toast.folderFailed", { msg: translateCoreToken(err.message) }), "err");
   }
 }
 
@@ -365,16 +372,20 @@ document.querySelectorAll(".tab-btn").forEach((btn) => {
 
 // 近期合約紀錄摺疊：預設摺疊，點擊標題列（或摺疊/展開按鈕）切換。
 let contractsHistoryExpanded = false;
+function updateContractsHistoryToggleLabel() {
+  const toggle = $("contracts-history-toggle");
+  if (toggle) {
+    toggle.textContent = contractsHistoryExpanded ? t("common.collapse") : t("common.expand");
+    toggle.setAttribute("aria-expanded", contractsHistoryExpanded ? "true" : "false");
+  }
+}
 $("contracts-history-header")?.addEventListener("click", () => {
   contractsHistoryExpanded = !contractsHistoryExpanded;
   $("contracts-history-body")?.classList.toggle("hidden", !contractsHistoryExpanded);
   $("contracts-history-card")?.classList.toggle("is-collapsed", !contractsHistoryExpanded);
-  const toggle = $("contracts-history-toggle");
-  if (toggle) {
-    toggle.textContent = contractsHistoryExpanded ? "摺疊" : "展開";
-    toggle.setAttribute("aria-expanded", contractsHistoryExpanded ? "true" : "false");
-  }
+  updateContractsHistoryToggleLabel();
 });
+updateContractsHistoryToggleLabel();
 
 $("global-search").addEventListener("input", (e) => {
   ui.globalSearch = e.target.value;
@@ -424,7 +435,14 @@ $("modal-folder-guide").addEventListener("keydown", (e) => {
     closeFolderGuide();
   }
 });
-$("btn-lang-toggle")?.addEventListener("click", () => showToast("English translation coming in M2", "warn"));
+$("btn-lang-toggle")?.addEventListener("click", () => {
+  toggleLang();
+  applyDomI18n();
+  updateConnectionUi(connectionState.state, connectionState.folderName);
+  updateContractsHistoryToggleLabel();
+  $("toast")?.classList.add("hidden");
+  if (DATA) renderer.renderAll();
+});
 $("btn-close-guide").addEventListener("click", closeFolderGuide);
 $("btn-guide-cancel").addEventListener("click", closeFolderGuide);
 $("btn-guide-proceed").addEventListener("click", async () => {
@@ -455,12 +473,12 @@ $("dir-fallback-input").addEventListener("change", async (e) => {
 });
 
 $("btn-force-catalogs").addEventListener("click", async () => {
-  showToast("正在重新抓取最新藍圖目錄...", "warn");
+  showToast(t("toast.catalogFetching"), "warn");
   const vKey = DATA?.meta?.versionKey || "latest";
   const res = await loadOrFetchCatalogs(vKey, true);
   bpCatalog = res.bpCatalog;
   rebuildAndRender(await db.getMeta("lastSyncStats"));
-  showToast(`藍圖目錄已更新：共 ${bpCatalog?.count || 0} 筆`, "ok");
+  showToast(t("toast.catalogUpdated", { count: bpCatalog?.count || 0 }), "ok");
 });
 
 $("btn-import-bp").addEventListener("click", () => $("file-import-bp").click());
@@ -470,9 +488,9 @@ $("file-import-bp").addEventListener("change", async (e) => {
   try {
     bpCatalog = await importCustomBlueprints(await f.text(), DATA?.meta?.versionKey);
     rebuildAndRender(await db.getMeta("lastSyncStats"));
-    showToast(`已成功匯入 ${bpCatalog.count} 張藍圖！`, "ok");
+    showToast(t("toast.bpImported", { count: bpCatalog.count }), "ok");
   } catch (err) {
-    showToast("匯入失敗：" + err.message, "err");
+    showToast(t("toast.importFailed", { msg: translateCoreToken(err.message) }), "err");
   } finally { e.target.value = ""; }
 });
 
@@ -481,9 +499,9 @@ $("btn-export-backup").addEventListener("click", async () => {
   try {
     const payload = await exportUnifiedBackup({ overrides });
     downloadBackupJson(payload, "wolfsctool-backup");
-    showToast("已匯出全站個人設定備份（含儀表板、MFD 與艦船配裝器）。", "ok");
+    showToast(t("toast.backupExported"), "ok");
   } catch (err) {
-    showToast("匯出備份失敗：" + err.message, "err");
+    showToast(t("toast.backupExportFailed", { msg: translateCoreToken(err.message) }), "err");
   }
 });
 
@@ -499,9 +517,9 @@ $("file-import-backup").addEventListener("change", async (e) => {
     }
     rebuildAndRender(await db.getMeta("lastSyncStats"));
     window.dispatchEvent(new CustomEvent("wolfsc:backup-restored", { detail: res }));
-    showToast(`已成功匯入備份：${formatBackupSummary(res)}`, "ok");
+    showToast(t("toast.backupImported", { summary: translateCoreToken(formatBackupSummary(res)) }), "ok");
   } catch (err) {
-    showToast("匯入備份失敗：" + err.message, "err");
+    showToast(t("toast.backupImportFailed", { msg: translateCoreToken(err.message) }), "err");
   } finally { e.target.value = ""; }
 });
 
