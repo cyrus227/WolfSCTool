@@ -1149,6 +1149,7 @@ async function init() {
       renderEmptyShipState();
     }
   } catch (err) {
+    setShipDependentDisabled(true);
     $("lo-patch-pill").textContent = "載入失敗";
     $("lo-loading-skeleton")?.classList.add("hidden");
     const errBox = $("lo-catalog-error");

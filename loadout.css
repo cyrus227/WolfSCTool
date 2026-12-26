@@ -675,7 +675,7 @@
 }
 
 .pwr-mini {
-  padding: 2px 10px;
+  padding: 8px 10px;
   border-left: 1px solid var(--border);
   min-width: 0;
 }
@@ -1483,10 +1483,10 @@
   margin-bottom: 14px;
   min-width: 0;
 }
-@media (min-width: 641px) {
+@media (min-width: 1081px) {
   .lo-telemetry-strip {
     position: sticky;
-    top: 47px;
+    top: var(--topbar-h, 59px);
     z-index: 40;
   }
 }
@@ -1501,7 +1501,7 @@
 }
 .lo-telemetry-cell:last-child { padding-right: 0; }
 .lo-telemetry-cell .kpi-sub { overflow-wrap: anywhere; }
-@media (max-width: 1080px) {
+@media (min-width: 641px) and (max-width: 1080px) {
   .lo-telemetry-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 10px; }
   .lo-telemetry-cell:nth-child(4) { padding-left: 0; border-left: none; }
 }
@@ -1570,7 +1570,7 @@
   }
   .lo-telemetry-cell { padding: 0 10px; }
   .lo-telemetry-cell:nth-child(odd) { padding-left: 0; border-left: none; }
-  .lo-telemetry-cell:nth-child(even) { padding-right: 0; }
+  .lo-telemetry-cell:nth-child(even) { padding-left: 10px; padding-right: 0; border-left: 1px solid var(--border); }
   .lo-telemetry-budget { grid-column: 1 / -1; padding-left: 0; border-left: none; }
   .lo-mobile-tabs {
     display: flex;
