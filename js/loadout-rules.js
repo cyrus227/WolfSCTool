@@ -1,4 +1,5 @@
 // Customizable Build Rule Engine (per Build Type) + localStorage + JSON import/export
+import { t } from "./i18n.js";
 
 const RULES_STORAGE_KEY = "wolfsctool_loadout_rules_v1";
 
@@ -14,6 +15,49 @@ export const SOURCE_OPTIONS = [
 
 export const ALL_SOURCE_IDS = SOURCE_OPTIONS.map((o) => o.id);
 const SOURCE_BY_ID = new Map(SOURCE_OPTIONS.map((o) => [o.id, o]));
+
+// Live localized labels. SOURCE_OPTIONS / PRIORITY_LABELS / DEFAULT_PRESETS
+// stay as the static zh-Hant constants existing callers and tests rely on;
+// dynamic renders go through these helpers so a language switch applies
+// immediately without mutating saved localStorage rule names.
+export function getSourceLabel(id) {
+  const key = `loadout.source.${id}.label`;
+  const value = t(key);
+  return value === key ? (SOURCE_BY_ID.get(id)?.label || id) : value;
+}
+
+export function getSourceShortLabel(id) {
+  const key = `loadout.source.${id}.short`;
+  const value = t(key);
+  return value === key ? (SOURCE_BY_ID.get(id)?.short || id) : value;
+}
+
+export function getPriorityLabel(key) {
+  const dictKey = `loadout.priority.${key}`;
+  const value = t(dictKey);
+  return value === dictKey ? (PRIORITY_LABELS[key] || key) : value;
+}
+
+export function getSlotGroupLabel(groupKey) {
+  const dictKey = {
+    weapons: "loadout.groupWeapons",
+    missiles: "loadout.groupMissiles",
+    core: "loadout.groupCore",
+    other: "loadout.groupOther"
+  }[groupKey];
+  return dictKey ? t(dictKey) : groupKey;
+}
+
+export function getPresetDisplayName(preset) {
+  if (!preset) return "";
+  const fallback = DEFAULT_PRESETS.find((p) => p.id === preset.id);
+  // Translate built-in presets only while they still carry their default
+  // name; user-created or renamed presets display verbatim in both locales.
+  if (preset.builtin && fallback && preset.name === fallback.name) {
+    return t(`loadout.preset.${preset.id}`);
+  }
+  return preset.name || "";
+}
 
 // Curated 4.x high-tier component drop pools (lowercase official item names)
 const DROP_LOCATION_POOLS = {
@@ -335,7 +379,7 @@ export function isItemAllowedBySource(item, allowedSourcesOrMode) {
 }
 
 export function getItemSourceBadges(item) {
-  if (!item) return [{ id: "stock", label: "原廠", short: "原廠", kind: "muted" }];
+  if (!item) return [{ id: "stock", label: getSourceLabel("stock"), short: getSourceShortLabel("stock"), kind: "muted" }];
   const badges = [];
   if (item.buyable) {
     badges.push(SOURCE_BY_ID.get("shop"));
@@ -351,51 +395,56 @@ export function getItemSourceBadges(item) {
     } else if (!lootVerseAvailable) {
       badges.push(SOURCE_BY_ID.get("other_loot"));
     } else {
-      badges.push({ id: "stock_only", label: "僅限艦船原廠（無商店／無掉落）", short: "僅原廠", kind: "muted" });
+      badges.push({ id: "stock_only", label: getSourceLabel("stock_only"), short: getSourceShortLabel("stock_only"), kind: "muted" });
     }
   }
-  return badges;
+  // Localized copies; never mutate the shared SOURCE_OPTIONS entries.
+  return badges.map((b) => ({ ...b, label: getSourceLabel(b.id), short: getSourceShortLabel(b.id) }));
 }
 
 function buildItemSourceTooltip(item) {
   if (!item) return "";
   const lines = [];
   if (item.buyable) {
-    lines.push("來源：遊戲內商店可購");
+    lines.push(t("loadout.tooltipShop"));
   } else {
     const locs = getItemDropLocations(item);
     if (locs.length) {
-      lines.push(`掉落地點：${locs.map((l) => l.label).join("、")}`);
+      lines.push(t("loadout.tooltipDropLocations", { locations: locs.map((l) => getSourceLabel(l.id)).join(t("loadout.listJoin")) }));
     } else {
-      lines.push("來源：其他掉落限定");
+      lines.push(t("loadout.tooltipOtherLoot"));
     }
   }
   if (item.craftable) {
-    lines.push("可製作：具有官方藍圖（點擊名稱左側 🔧 開啟 FleetYards 藍圖頁）");
+    lines.push(t("loadout.tooltipCraftable"));
   }
   const ships = getItemStockShips(item);
   if (ships.length) {
-    const preview = ships.slice(0, 6).join("、");
-    lines.push(`原廠裝載艦船（${ships.length} 艘）：${preview}${ships.length > 6 ? " 等" : ""}`);
+    const preview = ships.slice(0, 6).join(t("loadout.listJoin"));
+    lines.push(t("loadout.tooltipStockShips", {
+      count: ships.length,
+      ships: preview,
+      more: ships.length > 6 ? t("loadout.tooltipMore") : ""
+    }));
   }
   return lines.join("\n");
 }
 
 export function getItemSourceTag(item) {
-  if (!item) return { label: "原廠", kind: "muted", title: "" };
+  if (!item) return { label: getSourceLabel("stock"), kind: "muted", title: "" };
   const title = buildItemSourceTooltip(item);
-  if (item.buyable) return { label: "商店可購", kind: "shop", title };
+  if (item.buyable) return { label: getSourceShortLabel("shop"), kind: "shop", title };
   const dropLocs = getItemDropLocations(item);
   if (dropLocs.length === 1) {
-    return { label: `${dropLocs[0].short} 掉落`, kind: dropLocs[0].kind, title };
+    return { label: t("loadout.tagDropSingle", { source: getSourceShortLabel(dropLocs[0].id) }), kind: dropLocs[0].kind, title };
   }
   if (dropLocs.length > 1) {
-    return { label: `掉落 (${dropLocs.length} 地點)`, kind: "qv", title };
+    return { label: t("loadout.tagDropMulti", { count: dropLocs.length }), kind: "qv", title };
   }
   if (item.craftable) {
-    return { label: "僅限製作", kind: "craft", title };
+    return { label: t("loadout.tagCraftOnly"), kind: "craft", title };
   }
-  return { label: "掉落限定", kind: "loot", title };
+  return { label: t("loadout.tagLootOnly"), kind: "loot", title };
 }
 
 export function getCstoneUrl(item) {
@@ -422,6 +471,6 @@ export function getFleetYardsBlueprintUrl(item) {
 
 export function formatSourcesSummary(allowedSources) {
   const arr = normalizeAllowedSources(allowedSources);
-  if (arr.length === ALL_SOURCE_IDS.length) return "全來源";
-  return arr.map((id) => SOURCE_BY_ID.get(id)?.short || id).join("+");
+  if (arr.length === ALL_SOURCE_IDS.length) return t("loadout.sourcesAll");
+  return arr.map((id) => getSourceShortLabel(id)).join("+");
 }

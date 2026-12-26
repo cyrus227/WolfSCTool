@@ -1,6 +1,7 @@
 import {
-  loadRules, setLootVerseAvailable, getItemSourceTag
+  loadRules, setLootVerseAvailable, getItemSourceTag, getPresetDisplayName
 } from "./loadout-rules.js";
+import { initI18n, applyDomI18n, toggleLang, t, translateCoreToken, LANG_CHANGED_EVENT } from "./i18n.js";
 import {
   buildItemMaps, extractShipSlots,
   autoBuildShip, findBestRadarForSlot, findBestCoolerForSlot, simulatePower, computeHeadlineStats, computeShoppingRoute, getRackSpec
@@ -29,6 +30,26 @@ const ICON_GEAR = iconSvg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M1
 const ICON_ZAP = iconSvg('<path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5z"/>');
 const ICON_LOCK = iconSvg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>');
 const ICON_POWER = iconSvg('<path d="M12 2.5v9"/><path d="M18.4 6.6a8 8 0 1 1-12.8 0"/>');
+// Slot labels come from loadout-engine.js (zh-Hant); map the known bases to
+// the active locale, preserving any " #n" suffix and unknown labels verbatim.
+const SLOT_LABEL_KEYS = {
+  "主武器": "loadout.slotMainWeapon",
+  "有人砲塔": "loadout.slotMannedTurret",
+  "遙控砲塔": "loadout.slotRemoteTurret",
+  "PDC 防禦砲": "loadout.slotPdc",
+  "飛彈架": "loadout.slotMissileRack",
+  "護盾": "loadout.slotShield",
+  "發電廠": "loadout.slotPowerPlant",
+  "冷卻器": "loadout.slotCooler",
+  "躍遷引擎": "loadout.slotQuantum",
+  "雷達": "loadout.slotRadar"
+};
+function localizeSlotLabel(label) {
+  const text = String(label || "");
+  const match = text.match(/^(.*?)(\s*#\d+)?$/);
+  const key = match && SLOT_LABEL_KEYS[match[1]];
+  return key ? `${t(key)}${match[2] || ""}` : text;
+}
 let shipOptions = [];
 let shipActiveIndex = -1;
 async function copyTextToClipboard(text) {
@@ -36,7 +57,7 @@ async function copyTextToClipboard(text) {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
-    showToast("複製失敗：瀏覽器未授權剪貼簿，請手動複製。");
+    showToast(t("loadout.toastCopyFailed"));
     return false;
   }
 }
@@ -145,7 +166,7 @@ function placeToast(el) {
 function showToast(msg, opts = {}) {
   const el = $("lo-toast");
   if (!el) return;
-  const { undoLabel = "復原", onUndo = null, durationMs = null } = opts || {};
+  const { undoLabel = t("loadout.undo"), onUndo = null, durationMs = null } = opts || {};
   clearTimeout(showToast._t);
   if (!showToast._closeWatch && typeof document.querySelectorAll === "function") {
     showToast._closeWatch = true;
@@ -188,7 +209,7 @@ function showToast(msg, opts = {}) {
     btn.onclick = () => {
       dismiss();
       onUndo();
-      showToast("已復原");
+      showToast(t("loadout.toastUndone"));
     };
     el.appendChild(btn);
   }
@@ -237,7 +258,7 @@ function renderPresets() {
   for (const r of state.rules) {
     const btn = document.createElement("button");
     btn.className = `preset-pill ${r.id === state.activeRuleId ? "active" : ""}`;
-    btn.textContent = r.name;
+    btn.textContent = getPresetDisplayName(r);
     btn.onclick = () => {
       state.activeRuleId = r.id;
       state.powerMode = r.stealthDualMode ? "sneak_scm" : "scm";
@@ -248,7 +269,7 @@ function renderPresets() {
   }
   const addBtn = document.createElement("button");
   addBtn.className = "preset-pill";
-  addBtn.textContent = "+ 自訂規則";
+  addBtn.textContent = t("loadout.addCustomRule");
   addBtn.onclick = () => ruleModal.openRuleModal(true);
   bar.appendChild(addBtn);
 
@@ -285,7 +306,7 @@ function renderShipDropdown(query = "") {
   shipOptions = list;
   dd.innerHTML = "";
   if (!list.length) {
-    dd.innerHTML = `<div class="ship-opt" role="option" aria-disabled="true" aria-selected="false"><span class="ship-opt-meta">找不到符合「${escapeAttr(query)}」的艦船</span></div>`;
+    dd.innerHTML = `<div class="ship-opt" role="option" aria-disabled="true" aria-selected="false"><span class="ship-opt-meta">${escapeAttr(t("loadout.shipNotFound", { query }))}</span></div>`;
     shipActiveIndex = -1;
     inp.removeAttribute("aria-activedescendant");
   } else {
@@ -310,17 +331,21 @@ function renderShipDropdown(query = "") {
   inp.setAttribute("aria-expanded", "true");
 }
 
+function renderShipMetaBadges(ship) {
+  $("ship-meta-badges").innerHTML = `
+    <span class="pill pill-muted">S${ship.size}</span>
+    <span class="pill pill-muted">${escapeAttr(ship.role || "--")}</span>
+    <span class="pill pill-muted">${t("loadout.crew", { count: ship.crew || 1 })}</span>
+    <span class="pill pill-muted">${ship.cargo || 0} SCU</span>
+    <span class="pill pill-muted">${t("loadout.qtFuelTank", { value: fmtNum(ship.qtFuel) })}</span>
+  `;
+}
+
 function selectShip(ship, runAuto = true) {
   state.ship = ship;
   closeShipDropdown();
   $("ship-search-input").value = ship.name;
-  $("ship-meta-badges").innerHTML = `
-    <span class="pill pill-muted">S${ship.size}</span>
-    <span class="pill pill-muted">${ship.role || "--"}</span>
-    <span class="pill pill-muted">船員 ${ship.crew || 1}</span>
-    <span class="pill pill-muted">${ship.cargo || 0} SCU</span>
-    <span class="pill pill-muted">QT 油箱 ${fmtNum(ship.qtFuel)}</span>
-  `;
+  renderShipMetaBadges(ship);
   clearManualPips();
   if (runAuto) {
     applyAutoBuild();
@@ -357,7 +382,7 @@ function resetStock() {
   clearManualPips();
   renderAll();
   saveLastBuild();
-  showToast("已還原為原廠配置");
+  showToast(t("loadout.toastStockRestored"));
 }
 
 function renderSlots() {
@@ -411,7 +436,7 @@ function renderSlots() {
       const gTr = document.createElement("tr");
       gTr.className = "slot-group-row";
       const hasSectionGear = ["weapons", "missiles", "core"].includes(rank.group);
-      gTr.innerHTML = `<td colspan="4"><div class="slot-group-inner"><span>${rank.groupLabel}</span>${hasSectionGear ? `<button type="button" class="btn btn-secondary btn-sm slot-group-gear" data-open-rule-section="${rank.group}" title="編輯${rank.groupLabel}規則" aria-label="編輯${rank.groupLabel}規則">${ICON_GEAR}</button>` : ""}</div></td>`;
+      gTr.innerHTML = `<td colspan="4"><div class="slot-group-inner"><span>${rank.groupLabel}</span>${hasSectionGear ? `<button type="button" class="btn btn-secondary btn-sm slot-group-gear" data-open-rule-section="${rank.group}" title="${escapeAttr(t("loadout.editGroupRules", { group: rank.groupLabel }))}" aria-label="${escapeAttr(t("loadout.editGroupRules", { group: rank.groupLabel }))}">${ICON_GEAR}</button>` : ""}</div></td>`;
       const gearBtn = gTr.querySelector("[data-open-rule-section]");
       if (gearBtn) {
         gearBtn.onclick = (e) => {
@@ -430,34 +455,34 @@ function renderSlots() {
     const isLockedSlot = !canSwapMain;
     tr.className = `slot-row ${changed ? "is-changed" : ""} ${s.removed ? "is-removed" : ""} ${isLockedSlot ? "is-locked" : ""}`;
     const nameHtml = s.removed
-      ? `<span class="removed-badge">已移除</span><em>（空槽 — 原廠 ${escapeAttr(s.stockItem?.name || "")}）</em>`
+      ? `<span class="removed-badge">${t("loadout.removed")}</span><em>${escapeAttr(t("loadout.emptySlotStock", { name: s.stockItem?.name || "" }))}</em>`
       : renderCompCellHtml(s.item, s.size, { category: s.category });
 
     let actionHtml = canSwapMain
       ? ""
-      : `<span class="pill pill-muted" title="此槽位在遊戲中為原廠鎖定（Editable: false），無法更換" aria-label="原廠鎖定，無法更換">${ICON_LOCK}</span>`;
+      : `<span class="pill pill-muted" title="${escapeAttr(t("loadout.lockedSlotTitle"))}" aria-label="${escapeAttr(t("loadout.lockedAria"))}">${ICON_LOCK}</span>`;
     if (s.category === "Cooler" && canSwapMain) {
-      actionHtml += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="best-cooler" title="依目前散熱需求，自動最佳化全部冷卻槽（1–N 顆）以最省電力滿足 >= 100% 散熱" aria-label="自動最佳化冷卻器">${ICON_ZAP}</button>`;
+      actionHtml += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="best-cooler" title="${escapeAttr(t("loadout.bestCoolerTitle"))}" aria-label="${escapeAttr(t("loadout.bestCoolerAria"))}">${ICON_ZAP}</button>`;
     } else if (s.category === "Radar" && canSwapMain) {
-      actionHtml += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="best-radar" title="依目前配裝的剩餘電力，自動尋找實際 Aim-Assist 最遠的雷達" aria-label="自動尋找最佳雷達">${ICON_ZAP}</button>`;
+      actionHtml += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="best-radar" title="${escapeAttr(t("loadout.bestRadarTitle"))}" aria-label="${escapeAttr(t("loadout.bestRadarAria"))}">${ICON_ZAP}</button>`;
     }
 
     if (changed && !isLockedSlot) {
-      const stockTitle = `還原為原廠：${s.stockItem?.name || "--"}`;
+      const stockTitle = t("loadout.restoreStockNamed", { name: s.stockItem?.name || "--" });
       actionHtml += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="stock" title="${escapeAttr(stockTitle)}" aria-label="${escapeAttr(stockTitle)}">↺</button>`;
     }
 
     const slotLabelHtml = cnt > 1
-      ? `${baseSlotLabel(s)}<span class="slot-qty-badge">×${cnt}</span>`
-      : s.label;
+      ? `${escapeAttr(localizeSlotLabel(baseSlotLabel(s)))}<span class="slot-qty-badge">×${cnt}</span>`
+      : escapeAttr(localizeSlotLabel(s.label));
     const portTitle = groupSlots.map((x) => x.port).filter(Boolean).join(", ");
 
     if (canSwapMain) {
       tr.tabIndex = 0;
-      tr.setAttribute("aria-label", `更換${s.label}組件`);
+      tr.setAttribute("aria-label", t("loadout.swapSlotAria", { label: localizeSlotLabel(s.label) }));
     }
     tr.innerHTML = `
-      <td title="${escapeAttr(portTitle)}" style="white-space:nowrap;">${changed ? '<span class="mod-dot" title="已變更" aria-label="已變更"></span>' : ""}<span class="slot-size-badge">S${s.size}</span>${controlBadgeHtml(s)}${slotLabelHtml}</td>
+      <td title="${escapeAttr(portTitle)}" style="white-space:nowrap;">${changed ? `<span class="mod-dot" title="${escapeAttr(t("loadout.changed"))}" aria-label="${escapeAttr(t("loadout.changed"))}"></span>` : ""}<span class="slot-size-badge">S${s.size}</span>${controlBadgeHtml(s)}${slotLabelHtml}</td>
       <td>${nameHtml}</td>
       <td class="meta-sub" style="color:var(--text);">${formatSlotStats(s, { wpnEfficiency: state.lastWpnEfficiency, ship: state.ship })}</td>
       <td><div class="slot-actions">${actionHtml}</div></td>
@@ -498,7 +523,7 @@ function renderSlots() {
         const beforeSim = simulatePower(state.ship, state.slots, state.itemMaps, rule, "scm");
         const best = findBestCoolerForSlot(state.ship, state.slots, groupSlots, state.itemMaps, rule);
         if (!best?.item) {
-          showToast("目前允許來源中找不到相容冷卻器");
+          showToast(t("loadout.toastNoCooler"));
           return;
         }
         const targetCoolers = best.slots || groupSlots;
@@ -508,8 +533,8 @@ function renderSlots() {
             : !!cs.removed
         );
         if (alreadySame) {
-          const loadTxt = beforeSim.coolingLoadPct != null ? `負載 ${beforeSim.coolingLoadPct}%` : "未開啟冷卻";
-          showToast(`目前冷卻器配置已是最省電選擇（冷卻 ${beforeSim.pips.cooling}p · ${loadTxt}）`);
+          const loadTxt = beforeSim.coolingLoadPct != null ? t("loadout.coolLoadPct", { pct: beforeSim.coolingLoadPct }) : t("loadout.coolingOff");
+          showToast(t("loadout.toastCoolerAlreadyBest", { pips: beforeSim.pips.cooling, load: loadTxt }));
           return;
         }
         for (let i = 0; i < targetCoolers.length; i++) {
@@ -521,18 +546,18 @@ function renderSlots() {
         renderAll();
         saveLastBuild();
         const cntText = targetCoolers.length > 1 ? `${best.count}× ` : "";
-        const bestLoadTxt = best.coolLoadPct != null ? `負載 ${best.coolLoadPct}%` : "未開啟冷卻";
-        showToast(`已最佳化全部冷卻槽：${cntText}${best.item.name}（冷卻電力 ${beforeSim.pips.cooling}p → ${best.coolPips}p · ${bestLoadTxt}）`);
+        const bestLoadTxt = best.coolLoadPct != null ? t("loadout.coolLoadPct", { pct: best.coolLoadPct }) : t("loadout.coolingOff");
+        showToast(t("loadout.toastCoolerOptimized", { count: cntText, name: best.item.name, from: beforeSim.pips.cooling, to: best.coolPips, load: bestLoadTxt }));
       } else if (act === "best-radar") {
         const rule = getActiveRule();
         const beforeSim = simulatePower(state.ship, state.slots, state.itemMaps, rule, "scm");
         const best = findBestRadarForSlot(state.ship, state.slots, s, state.itemMaps, rule);
         if (!best?.item) {
-          showToast("目前允許來源中找不到相容雷達");
+          showToast(t("loadout.toastNoRadar"));
           return;
         }
         if (best.item.className === s.item?.className && !s.removed) {
-          showToast(`目前雷達「${s.item.name}」已是剩餘電力下最遠 Aim-Assist（${fmtNum(beforeSim.aimAssist)}m）`);
+          showToast(t("loadout.toastRadarAlreadyBest", { name: s.item.name, aim: fmtNum(beforeSim.aimAssist) }));
           return;
         }
         for (const gs of groupSlots) {
@@ -543,7 +568,7 @@ function renderSlots() {
         clearManualPips();
         renderAll();
         saveLastBuild();
-        showToast(`已換裝最佳雷達：${best.item.name}（Aim-Assist ${fmtNum(beforeSim.aimAssist)}m → ${fmtNum(best.aim)}m）`);
+        showToast(t("loadout.toastRadarSwapped", { name: best.item.name, from: fmtNum(beforeSim.aimAssist), to: fmtNum(best.aim) }));
       } else if (act === "restore") {
         for (const gs of groupSlots) gs.removed = false;
         state.buildMode = "custom";
@@ -574,28 +599,28 @@ function renderSlots() {
       const mSig = m?.missile?.signal ? m.missile.signal.slice(0, 2).toUpperCase() : "--";
       const mLock = m?.missile?.lockTime ? `${Number(m.missile.lockTime).toFixed(1)}s` : "--";
       const mStats = mRemoved
-        ? "已卸除（0 枚）"
+        ? t("loadout.missilesRemoved")
         : m?.missile
-          ? `${mSig} · 總傷 ${mDmgTotal} dmg (${totalMissiles}×${fmtNum(Math.round(m.missile.damage))}) · 鎖定 ${mLock}`
+          ? t("loadout.missileStats", { sig: mSig, total: mDmgTotal, count: totalMissiles, each: fmtNum(Math.round(m.missile.damage)), lock: mLock })
           : "--";
       let mAct = canSwapMissile
         ? ""
-        : `<span class="pill pill-muted" title="此飛彈槽位在遊戲中為原廠鎖定，無法更換" aria-label="原廠鎖定，無法更換">${ICON_LOCK}</span>`;
+        : `<span class="pill pill-muted" title="${escapeAttr(t("loadout.lockedMissileTitle"))}" aria-label="${escapeAttr(t("loadout.lockedAria"))}">${ICON_LOCK}</span>`;
       if (missileChanged && canSwapMissile && s.stockMissile && Number(s.stockMissile.size) === Number(s.missileSize)) {
-        mAct += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="missile-stock" title="${escapeAttr(`還原為原廠飛彈：${s.stockMissile.name}`)}" aria-label="${escapeAttr(`還原為原廠飛彈：${s.stockMissile.name}`)}">↺</button>`;
+        mAct += ` <button type="button" class="btn btn-secondary btn-sm btn-icon-act" data-act="missile-stock" title="${escapeAttr(t("loadout.restoreStockMissile", { name: s.stockMissile.name }))}" aria-label="${escapeAttr(t("loadout.restoreStockMissile", { name: s.stockMissile.name }))}">↺</button>`;
       }
       const mLabelHtml = (!mRemoved && cnt > 1)
-        ? `飛彈 ×${totalMissiles} <span class="meta-sub">(${cnt}架×${s.missileCount || 1})</span>`
-        : `飛彈 ×${totalMissiles}`;
+        ? `${t("loadout.missileLabelCount", { count: totalMissiles })} <span class="meta-sub">${t("loadout.missileRackBreakdown", { racks: cnt, per: s.missileCount || 1 })}</span>`
+        : t("loadout.missileLabelCount", { count: totalMissiles });
       const mNameHtml = mRemoved
-        ? `<span class="removed-badge">已移除</span><em>（空槽 — 原廠 ${escapeAttr(s.stockMissile?.name || "")}）</em>`
+        ? `<span class="removed-badge">${t("loadout.removed")}</span><em>${escapeAttr(t("loadout.emptySlotStock", { name: s.stockMissile?.name || "" }))}</em>`
         : renderCompCellHtml(m, s.missileSize || 1, { category: "Missile", showGrade: false });
       if (canSwapMissile) {
         mTr.tabIndex = 0;
-        mTr.setAttribute("aria-label", "更換飛彈組件");
+        mTr.setAttribute("aria-label", t("loadout.swapMissileAria"));
       }
       mTr.innerHTML = `
-        <td style="white-space:nowrap;">${missileChanged ? '<span class="mod-dot" title="已變更" aria-label="已變更"></span>' : ""}<span class="slot-child-arrow">↳</span><span class="slot-size-badge">S${s.missileSize || 1}</span>${mLabelHtml}</td>
+        <td style="white-space:nowrap;">${missileChanged ? `<span class="mod-dot" title="${escapeAttr(t("loadout.changed"))}" aria-label="${escapeAttr(t("loadout.changed"))}"></span>` : ""}<span class="slot-child-arrow">↳</span><span class="slot-size-badge">S${s.missileSize || 1}</span>${mLabelHtml}</td>
         <td>${mNameHtml}</td>
         <td class="meta-sub" style="color:var(--text);">${mStats}</td>
         <td><div class="slot-actions">${mAct}</div></td>
@@ -639,7 +664,7 @@ function renderEmptyShipState() {
   state.buildMode = "auto";
   renderBuildSwitch();
   setShipDependentDisabled(true);
-  $("ship-meta-badges").innerHTML = `<span class="meta-sub" style="margin:0;">請先搜尋並選擇一艘艦船開始配裝</span>`;
+  $("ship-meta-badges").innerHTML = `<span class="meta-sub" style="margin:0;">${t("loadout.emptySelectShip")}</span>`;
   const quickNames = ["Gladius", "F7C Hornet Mk II", "Guardian MX", "Cutlass Black", "C1 Spirit", "Corsair"];
   const chips = quickNames.map((name) => {
     const ship = state.ships.find((sh) => sh.name === name)
@@ -647,7 +672,7 @@ function renderEmptyShipState() {
         .sort((a, b) => a.name.length - b.name.length)[0];
     return ship ? `<button type="button" class="btn btn-secondary btn-sm quick-pick-chip" data-ship-class="${escapeAttr(ship.className)}">${escapeAttr(ship.name)}</button>` : "";
   }).join("");
-  $("lo-slots-tbody").innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;" class="meta-sub">尚未選擇艦船，請點擊上方搜尋框挑選艦船（或從「我的配裝」載入既有存檔）。${chips ? `<div class="quick-pick-row">${chips}</div>` : ""}</td></tr>`;
+  $("lo-slots-tbody").innerHTML = `<tr><td colspan="4" style="text-align:center;padding:28px;" class="meta-sub">${t("loadout.emptySlots")}${chips ? `<div class="quick-pick-row">${chips}</div>` : ""}</td></tr>`;
   $("lo-slots-tbody").querySelectorAll(".quick-pick-chip").forEach((btn) => {
     btn.onclick = () => {
       const ship = state.ships.find((sh) => sh.className === btn.dataset.shipClass);
@@ -656,8 +681,8 @@ function renderEmptyShipState() {
   });
   $("lo-route-tbody").innerHTML = "";
   $("lo-loot-box").textContent = "";
-  $("route-summary-sub").textContent = "請先選擇艦船";
-  $("pwr-pip-list").innerHTML = `<div class="meta-sub" style="grid-column:1/-1;text-align:center;padding:24px 0;">選擇艦船後即可即時模擬電力與 EM</div>`;
+  $("route-summary-sub").textContent = t("loadout.selectShipFirst");
+  $("pwr-pip-list").innerHTML = `<div class="meta-sub" style="grid-column:1/-1;text-align:center;padding:24px 0;">${t("loadout.emptyPower")}</div>`;
   $("pwr-total-val").textContent = "-- / --";
   $("pwr-cool-val").textContent = "--%";
   $("pwr-em-val").textContent = "--";
@@ -684,21 +709,21 @@ function renderPowerAndKpis() {
 
   $("kpi-dps-burst").textContent = fmtNum(stats.burstDps);
   $("kpi-dps-sust").textContent = fmtNum(stats.sustainedDps);
-  const effTag = stats.hasEnergyCap ? ` · 效率 ${stats.wpnEffPct}%` : "";
+  const effTag = stats.hasEnergyCap ? t("loadout.effTag", { pct: stats.wpnEffPct }) : "";
   $("kpi-dps-vel").textContent = !stats.wpnOnline
-    ? "武器電源關閉（WPN 0 格）"
+    ? t("loadout.wpnOff")
     : stats.vels.length
-      ? `Σ Alpha ${fmtNum(stats.alpha)}${effTag} · 彈速 ${stats.vels.join(" / ")} m/s ${stats.vels.length === 1 ? "（一致）" : ""}`
-      : "無主武器";
+      ? t("loadout.kpiVel", { alpha: fmtNum(stats.alpha), eff: effTag, vels: stats.vels.join(" / "), same: stats.vels.length === 1 ? t("loadout.velConsistent") : "" })
+      : t("loadout.noMainWeapon");
   $("kpi-shd-hp").textContent = fmtNum(stats.shieldHp);
   const fullChargeStr = (stats.shieldRegen > 0 && stats.shieldHp > 0)
-    ? ` · 滿充 ${(stats.shieldHp / stats.shieldRegen).toFixed(1)}s`
+    ? t("loadout.fullCharge", { sec: (stats.shieldHp / stats.shieldRegen).toFixed(1) })
     : "";
   $("kpi-shd-regen").textContent = !stats.shdOnline
-    ? "護盾電源關閉（SHD 0 格）"
-    : `${fmtNum(stats.shieldRegen)} hp/s 回充${fullChargeStr}`;
+    ? t("loadout.shdOff")
+    : `${t("loadout.shieldRegen", { value: fmtNum(stats.shieldRegen) })}${fullChargeStr}`;
   $("kpi-msl-dmg").textContent = fmtNum(stats.missileDmg);
-  $("kpi-msl-sub").textContent = `${stats.missileTotalCount} 枚飛彈`;
+  $("kpi-msl-sub").textContent = t("loadout.missileCount", { count: stats.missileTotalCount });
   $("kpi-qt-range").textContent = stats.qtRangeGm ? stats.qtRangeGm.toFixed(1) : "--";
   const qtMeta = [];
   if (stats.qtSpeedKm) qtMeta.push(`${(stats.qtSpeedKm / 1000).toFixed(1)} Mm/s`);
@@ -706,15 +731,15 @@ function renderPowerAndKpis() {
   $("kpi-qt-info").textContent = `${stats.qtName}${qtMeta.length ? ` · ${qtMeta.join(" · ")}` : ""}`;
   $("kpi-shop-cost").textContent = fmtNum(route.totalCost);
   $("kpi-shop-stops").textContent = route.hubs.length
-    ? `${route.hubs.length} 個地點（${route.hubs.join(" + ")}）`
-    : "0 個地點（免購買）";
+    ? t("loadout.shopStopsList", { count: route.hubs.length, hubs: route.hubs.join(" + ") })
+    : t("loadout.shopStopsNone");
 
   // Shopping route table
   state.lastRoute = route;
-  $("route-strategy-badge").textContent = rule.routeStrategy === "fewest_stops" ? "最少跑點優先" : "最低總價優先";
+  $("route-strategy-badge").textContent = rule.routeStrategy === "fewest_stops" ? t("loadout.routeFewest") : t("loadout.routeCheapest");
   $("route-summary-sub").textContent = route.lines.length
-    ? `共 ${route.lines.reduce((a, l) => a + l.qty, 0)} 件組件，集中於 ${route.hubs.length} 個地點（${route.hubs.join(" + ")}），總計 ${fmtNum(route.totalCost)} aUEC`
-    : "所有裝備皆為原廠或掉落，無須商店採購。";
+    ? t("loadout.routeSummary", { count: route.lines.reduce((a, l) => a + l.qty, 0), stops: route.hubs.length, hubs: route.hubs.join(" + "), total: fmtNum(route.totalCost) })
+    : t("loadout.routeNoBuy");
 
   const addAllBtn = $("btn-add-all-cart");
   if (addAllBtn) {
@@ -737,7 +762,7 @@ function renderPowerAndKpis() {
       <td class="mono" style="text-align:right;">${fmtNum(l.unitPrice)}</td>
       <td class="mono" style="text-align:right;"><strong>${fmtNum(l.subtotal)}</strong></td>
       <td style="text-align:center;">
-        <button type="button" class="btn ${inCart ? "btn-ghost" : "btn-secondary"} btn-sm" data-add-shop="${escapeAttr(l.name)}">${inCart ? "已加入" : "+ 加入"}</button>
+        <button type="button" class="btn ${inCart ? "btn-ghost" : "btn-secondary"} btn-sm" data-add-shop="${escapeAttr(l.name)}">${inCart ? t("loadout.addedToCart") : t("loadout.addToCart")}</button>
       </td>
     `;
     const btn = tr.querySelector("button[data-add-shop]");
@@ -761,14 +786,14 @@ function renderPowerAndKpis() {
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${renderExpandedBadgesHtml(it)}
-            <button type="button" class="btn ${inCart ? "btn-ghost" : "btn-secondary"} btn-sm" data-add-loot-idx="${idx}">${inCart ? "已加入" : "+ 加入"}</button>
+            <button type="button" class="btn ${inCart ? "btn-ghost" : "btn-secondary"} btn-sm" data-add-loot-idx="${idx}">${inCart ? t("loadout.addedToCart") : t("loadout.addToCart")}</button>
           </div>
         </div>
       `;
     }).join("");
     $("lo-loot-box").innerHTML = `
       <div style="margin-top:8px;">
-        <strong>非商店／掉落組件取得地點（不計入預算）：</strong>
+        <strong>${t("loadout.lootHeading")}</strong>
         <div class="loot-acq-list">${itemsHtml}</div>
       </div>
     `;
@@ -799,9 +824,9 @@ function renderPowerAndKpis() {
     const cScm = simulatePower(state.ship, state.slots, state.itemMaps, rule, "scm", getManualPips("scm"));
     dualStrip.classList.remove("hidden");
     dualStrip.innerHTML = `
-      <div class="dual-box"><strong>潛行 SCM</strong>EM ~${fmtNum(sScm.estEm)} · ${sScm.used}/${sScm.totalGen}p</div>
-      <div class="dual-box"><strong>潛行 NAV</strong>EM ~${fmtNum(sNav.estEm)} · ${sNav.used}/${sNav.totalGen}p</div>
-      <div class="dual-box"><strong>自衛戰鬥 SCM</strong>${cScm.used}/${cScm.totalGen}p · ${cScm.coreDeficit === 0 ? "無缺電" : "缺電 -" + cScm.coreDeficit}</div>
+      <div class="dual-box"><strong>${t("loadout.modeSneakScm")}</strong>EM ~${fmtNum(sScm.estEm)} · ${sScm.used}/${sScm.totalGen}p</div>
+      <div class="dual-box"><strong>${t("loadout.modeSneakNav")}</strong>EM ~${fmtNum(sNav.estEm)} · ${sNav.used}/${sNav.totalGen}p</div>
+      <div class="dual-box"><strong>${t("loadout.dualSelfDefense")}</strong>${cScm.used}/${cScm.totalGen}p · ${cScm.coreDeficit === 0 ? t("loadout.dualNoDeficit") : t("loadout.dualDeficit", { count: cScm.coreDeficit })}</div>
     `;
   } else {
     dualStrip.classList.add("hidden");
@@ -810,20 +835,20 @@ function renderPowerAndKpis() {
   const coolerRows = (sim.coolerCols?.length)
     ? sim.coolerCols.map((cc, idx) => ({
         key: cc.key,
-        label: sim.coolerCols.length > 1 ? `冷卻 ${idx + 1}\nCOL ${idx + 1}` : "冷卻\nCOL",
+        label: sim.coolerCols.length > 1 ? `${t("loadout.pipCoolingN", { n: idx + 1 })}\nCOL ${idx + 1}` : `${t("loadout.pipCooling")}\nCOL`,
         color: "on-cool",
         disabledIn: []
       }))
-    : [{ key: "cooling", label: "冷卻\nCOL", color: "on-cool", disabledIn: [] }];
+    : [{ key: "cooling", label: `${t("loadout.pipCooling")}\nCOL`, color: "on-cool", disabledIn: [] }];
 
   const isNavMode = state.powerMode === "nav" || state.powerMode === "sneak_nav";
   const rows = [
-    { key: "weapons", label: "武器\nWPN", color: "on-wpn", disabledIn: ["nav", "sneak_nav"] },
-    { key: "engines", label: "引擎\nENG", color: "on-eng", disabledIn: [] },
-    ...(isNavMode ? [] : [{ key: "shields", label: "護盾\nSHD", color: "on-shd", disabledIn: [] }]),
-    ...(isNavMode ? [{ key: "quantum", label: "躍遷\nQT", color: "on-qt", disabledIn: [] }] : []),
-    { key: "radar",   label: "雷達\nRAD", color: "on-rad", disabledIn: [] },
-    { key: "life",    label: "維生\nLIF", color: "on-life", disabledIn: [] },
+    { key: "weapons", label: `${t("loadout.pipWeapons")}\nWPN`, color: "on-wpn", disabledIn: ["nav", "sneak_nav"] },
+    { key: "engines", label: `${t("loadout.pipEngines")}\nENG`, color: "on-eng", disabledIn: [] },
+    ...(isNavMode ? [] : [{ key: "shields", label: `${t("loadout.pipShields")}\nSHD`, color: "on-shd", disabledIn: [] }]),
+    ...(isNavMode ? [{ key: "quantum", label: `${t("loadout.pipQuantum")}\nQT`, color: "on-qt", disabledIn: [] }] : []),
+    { key: "radar",   label: `${t("loadout.pipRadar")}\nRAD`, color: "on-rad", disabledIn: [] },
+    { key: "life",    label: `${t("loadout.pipLife")}\nLIF`, color: "on-life", disabledIn: [] },
     ...coolerRows
   ];
 
@@ -852,7 +877,7 @@ function renderPowerAndKpis() {
       const isMerged = span > 1;
       const lbl = row.label.replace("\n", " ");
       const title = isMerged
-        ? `${lbl} ${acc}/${maxP}（最低啟動需求合併 ${span} 格）`
+        ? t("loadout.pipMergedTitle", { label: lbl, acc, max: maxP, span })
         : `${lbl} ${acc}/${maxP}`;
       segs += `<span class="pip-seg ${isOn ? row.color : ""} ${isMerged ? "is-merged" : ""}" style="height:${hPx}px;" data-key="${row.key}" data-val="${acc}" data-prev="${prevVal}" title="${title}"></span>`;
     }
@@ -861,10 +886,10 @@ function renderPowerAndKpis() {
       <div class="pip-count">${curP}/${maxP}</div>
       <div class="pip-bar" style="height:${barHeightPx}px;">${segs}</div>
       <div class="pip-stepper">
-        <button type="button" class="pip-step-btn" data-step="-1" aria-label="${escapeAttr(rowName)} 減少電力格數" ${curP <= 0 ? "disabled" : ""}>−</button>
-        <button type="button" class="pip-step-btn" data-step="1" aria-label="${escapeAttr(rowName)} 增加電力格數" ${curP >= maxP ? "disabled" : ""}>+</button>
+        <button type="button" class="pip-step-btn" data-step="-1" aria-label="${escapeAttr(t("loadout.pipDecrease", { label: rowName }))}" ${curP <= 0 ? "disabled" : ""}>−</button>
+        <button type="button" class="pip-step-btn" data-step="1" aria-label="${escapeAttr(t("loadout.pipIncrease", { label: rowName }))}" ${curP >= maxP ? "disabled" : ""}>+</button>
       </div>
-      <button type="button" class="pip-pwr-btn ${curP > 0 ? "is-on" : ""}" data-toggle="${row.key}" title="切換電源開關" aria-label="${escapeAttr(rowName)} 切換電源開關">${ICON_POWER}</button>
+      <button type="button" class="pip-pwr-btn ${curP > 0 ? "is-on" : ""}" data-toggle="${row.key}" title="${escapeAttr(t("loadout.pipToggleTitle"))}" aria-label="${escapeAttr(t("loadout.pipToggleAria", { label: rowName }))}">${ICON_POWER}</button>
       <div class="pip-label">${row.label.replace("\n", "<br/>")}</div>
     `;
     const flashInsufficient = () => {
@@ -876,7 +901,7 @@ function renderPowerAndKpis() {
         setTimeout(() => bar.classList.remove("pip-flash-red"), 420);
       }
       const verdict = $("pwr-verdict-box");
-      if (verdict) verdict.textContent = `剩餘電力不足（剩餘 ${Math.max(0, sim.spare)} 格），無法再增加 ${row.label.replace("\n", " ")}；請先調降其他系統。`;
+      if (verdict) verdict.textContent = t("loadout.pipInsufficient", { spare: Math.max(0, sim.spare), label: row.label.replace("\n", " ") });
     };
     const applyTargetPips = (desired) => {
       const next = { ...sim.pips };
@@ -978,16 +1003,16 @@ function renderPowerAndKpis() {
       const fill = $("pwr-wpn-eff-fill");
       fill.className = `erkul-eff-fill ${cls}`;
       fill.style.width = `${pct}%`;
-      $("pwr-wpn-eff-sub").textContent = `武器電力：${sim.pips.weapons} / ${wpnNeed.toFixed(1)} 格需求${pct < 95 ? "（低於 95%，可混搭實彈或提升 WPN 格數）" : "（滿載效率）"}`;
+      $("pwr-wpn-eff-sub").textContent = t("loadout.wpnEffSub", { cur: sim.pips.weapons, need: wpnNeed.toFixed(1), note: pct < 95 ? t("loadout.wpnEffLowNote") : t("loadout.wpnEffFullNote") });
     } else {
       effBox.classList.add("hidden");
     }
   }
 
   const msgs = [];
-  if (sim.spare < 0) msgs.push(`超出總發電量 ${Math.abs(sim.spare)} 格，請調降格數或升級發電廠。`);
-  else if (sim.coreDeficit > 0) msgs.push(`核心系統（護盾/武器/冷卻）尚缺 ${sim.coreDeficit} 格電。`);
-  else msgs.push(`電力充足（剩餘 ${sim.spare} 格，散熱 ${sim.coolGenTotal} cool/s）。`);
+  if (sim.spare < 0) msgs.push(t("loadout.verdictOver", { count: Math.abs(sim.spare) }));
+  else if (sim.coreDeficit > 0) msgs.push(t("loadout.verdictDeficit", { count: sim.coreDeficit }));
+  else msgs.push(t("loadout.verdictOk", { spare: sim.spare, cool: sim.coolGenTotal }));
   $("pwr-verdict-box").textContent = msgs.join(" ");
 }
 
@@ -1008,10 +1033,10 @@ function openErkulModal() {
   const installedVer = Number(localStorage.getItem(ERKUL_BM_VER_KEY) || 0);
   if (banner) {
     if (installedVer > 0 && installedVer < ERKUL_BM_VERSION) {
-      banner.textContent = `書籤小工具已更新至 v${ERKUL_BM_VERSION}（你上次安裝的是 v${installedVer}），請重新拖曳下方按鈕並刪除舊書籤！`;
+      banner.textContent = t("loadout.erkulBannerUpdated", { version: ERKUL_BM_VERSION, installed: installedVer });
       banner.classList.remove("hidden");
     } else if (installedVer === 0) {
-      banner.textContent = `若你之前已安裝過舊版書籤，請重新拖曳下方最新 v${ERKUL_BM_VERSION} 按鈕並刪除舊書籤以啟用新版功能與修正。`;
+      banner.textContent = t("loadout.erkulBannerOld", { version: ERKUL_BM_VERSION });
       banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
@@ -1024,8 +1049,8 @@ function openErkulModal() {
   if (payload) {
     const cnt = payload.changes.length;
     $("erkul-diff-preview").textContent = cnt
-      ? `目前準備匯出【${payload.ship}】，共 ${cnt} 項非原廠變更組件。`
-      : `目前【${payload.ship}】為純原廠配置（0 項變更），點擊仍可自動選船。`;
+      ? t("loadout.erkulDiffChanges", { ship: payload.ship, count: cnt })
+      : t("loadout.erkulDiffStock", { ship: payload.ship });
   }
   openDialog($("erkul-modal-backdrop"));
 }
@@ -1063,14 +1088,14 @@ function loadLastBuild() {
 
 function bindStaticChrome() {
   const langBtn = $("btn-lang-toggle");
-  if (langBtn) langBtn.onclick = () => showToast("English translation coming in M2");
+  if (langBtn) langBtn.onclick = () => toggleLang();
   const retryBtn = $("btn-retry-catalog");
   if (retryBtn) retryBtn.onclick = () => location.reload();
   const bmLink = $("erkul-bookmarklet-link");
   if (bmLink) {
     bmLink.addEventListener("click", (e) => {
       e.preventDefault();
-      showToast("請直接把這顆按鈕拖曳到瀏覽器書籤列，再到 erkul.games 頁面點擊它。");
+      showToast(t("loadout.toastErkulDrag"));
     });
   }
   document.querySelectorAll(".lo-mobile-tab").forEach((btn) => {
@@ -1085,7 +1110,42 @@ function bindStaticChrome() {
   });
 }
 
+function renderPatchPills() {
+  const meta = state.catalogMeta;
+  const patchEl = $("lo-patch-pill");
+  if (!meta) {
+    if (patchEl) patchEl.textContent = state.catalogFailed ? t("loadout.loadFailed") : t("loadout.loadingData");
+    return;
+  }
+  if (patchEl) {
+    patchEl.textContent = `DATA ${state.patch}`;
+    const parts = [];
+    if (meta.upstreamUpdatedAt) parts.push(t("loadout.catalogUpstream", { time: formatIsoToLocal(meta.upstreamUpdatedAt) }));
+    if (meta.syncedAt) parts.push(t("loadout.catalogSynced", { time: formatIsoToLocal(meta.syncedAt) }));
+    patchEl.title = parts.join(" · ");
+  }
+  if ($("lo-catalog-pill")) {
+    $("lo-catalog-pill").textContent = t("loadout.catalogPill", { ships: fmtNum(meta.shipCount), items: fmtNum(meta.itemCount) });
+  }
+}
+
 async function init() {
+  initI18n();
+  applyDomI18n();
+  window.addEventListener(LANG_CHANGED_EVENT, () => {
+    applyDomI18n();
+    renderPresets();
+    renderBuildSwitch();
+    if (state.ship) {
+      renderShipMetaBadges(state.ship);
+      renderAll();
+    } else {
+      renderEmptyShipState();
+    }
+    renderPatchPills();
+    cartSaved.updateCartBadge();
+    cartSaved.updateSavedBadge();
+  });
   bindStaticChrome();
   try {
     const [shipCat, itemCat] = await Promise.all([
@@ -1098,17 +1158,13 @@ async function init() {
     setLootVerseAvailable(!!itemCat.hasLootVerse);
     state.itemMaps = buildItemMaps(itemCat.items || []);
     state.patch = shipCat.patch || "LIVE";
-    const patchEl = $("lo-patch-pill");
-    patchEl.textContent = `DATA ${state.patch}`;
-    if (shipCat.upstreamUpdatedAt || shipCat.syncedAt) {
-      const parts = [];
-      if (shipCat.upstreamUpdatedAt) parts.push(`scunpacked-data 更新：${formatIsoToLocal(shipCat.upstreamUpdatedAt)}`);
-      if (shipCat.syncedAt) parts.push(`本站建置同步：${formatIsoToLocal(shipCat.syncedAt)}`);
-      patchEl.title = parts.join(" · ");
-    }
-    if ($("lo-catalog-pill")) {
-      $("lo-catalog-pill").textContent = `${fmtNum(state.ships.length)} 艘艦船 · ${fmtNum((itemCat.items || []).length)} 組件`;
-    }
+    state.catalogMeta = {
+      upstreamUpdatedAt: shipCat.upstreamUpdatedAt || null,
+      syncedAt: shipCat.syncedAt || null,
+      shipCount: state.ships.length,
+      itemCount: (itemCat.items || []).length
+    };
+    renderPatchPills();
     loadBuildInfo(shipCat.syncedAt || itemCat.syncedAt);
     $("lo-loading-skeleton")?.classList.add("hidden");
     $("lo-catalog-error")?.classList.add("hidden");
@@ -1181,7 +1237,7 @@ async function init() {
       localStorage.setItem(ERKUL_BM_VER_KEY, String(ERKUL_BM_VERSION));
       const banner = $("erkul-bm-update-banner");
       if (banner) banner.classList.add("hidden");
-      showToast(`已複製新版書籤程式碼（v${ERKUL_BM_VERSION}）！可在瀏覽器新增或更新書籤網址。`);
+      showToast(t("loadout.toastBookmarkletCopied", { version: ERKUL_BM_VERSION }));
     };
     const copyErkulPayload = async () => {
       const p = buildErkulExportPayload({ ship: state.ship, slots: state.slots, itemMaps: state.itemMaps, rule: getActiveRule(), powerMode: state.powerMode, manualPips: getManualPips() });
@@ -1190,13 +1246,13 @@ async function init() {
     };
     $("btn-erkul-copy-open").onclick = async () => {
       if (await copyErkulPayload()) {
-        showToast("已複製配裝資料並開啟 Erkul！切換分頁後點擊書籤列小工具即可。");
+        showToast(t("loadout.toastErkulCopiedOpen"));
         window.open("https://erkul.games/calculator", "_blank", "noopener");
       }
     };
     $("btn-erkul-copy-only").onclick = async () => {
       if (await copyErkulPayload()) {
-        showToast("已複製 Erkul 匯入資料！到 Erkul 分頁點書籤小工具即可。");
+        showToast(t("loadout.toastErkulCopied"));
       }
     };
 
@@ -1215,9 +1271,9 @@ async function init() {
         try {
           const payload = await exportUnifiedBackup();
           downloadBackupJson(payload, "wolfsctool-backup");
-          showToast("已匯出全站個人設定備份（含儀表板、MFD 與配裝器）。");
+          showToast(t("loadout.toastBackupExported"));
         } catch (err) {
-          showToast(`匯出備份失敗：${err.message}`);
+          showToast(t("loadout.toastBackupExportFailed", { msg: translateCoreToken(err.message) }));
         }
       };
     }
@@ -1246,9 +1302,9 @@ async function init() {
             renderAll();
           }
           cartSaved.renderSavedModal();
-          showToast(`已匯入全站備份：${formatBackupSummary(res)}`);
+          showToast(t("loadout.toastBackupImported", { summary: translateCoreToken(formatBackupSummary(res)) }));
         } catch (err) {
-          showToast(`匯入備份失敗：${err.message}`);
+          showToast(t("loadout.toastBackupImportFailed", { msg: translateCoreToken(err.message) }));
         } finally {
           e.target.value = "";
         }
@@ -1260,12 +1316,13 @@ async function init() {
       renderEmptyShipState();
     }
   } catch (err) {
+    state.catalogFailed = true;
     setShipDependentDisabled(true);
-    $("lo-patch-pill").textContent = "載入失敗";
+    $("lo-patch-pill").textContent = t("loadout.loadFailed");
     $("lo-loading-skeleton")?.classList.add("hidden");
     const errBox = $("lo-catalog-error");
     if (errBox) {
-      $("lo-catalog-error-msg").textContent = `載入艦船目錄失敗：${err.message}`;
+      $("lo-catalog-error-msg").textContent = t("loadout.catalogLoadFailedMsg", { msg: err.message });
       errBox.classList.remove("hidden");
     }
   }
