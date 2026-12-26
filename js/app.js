@@ -581,6 +581,8 @@ $("btn-sync-phone")?.addEventListener("click", async () => {
       overrides
     });
     currentSyncUrl = res.url;
+    const copyBtn = $("btn-copy-sync-link");
+    if (copyBtn) copyBtn.dataset.syncUrl = res.url;
     const svgWrap = $("sync-qr-svg-wrap");
     const metaEl = $("sync-qr-meta");
     const warnEl = $("sync-qr-warn");
@@ -674,9 +676,10 @@ async function init() {
   const catRes = await loadOrFetchCatalogs(tmpDash.meta.versionKey, false);
   bpCatalog = catRes.bpCatalog;
 
-  // Check incoming #sync=v1.<token> hash from QR code scan
-  const incomingToken = extractSyncTokenFromHash(location.hash);
-  if (incomingToken) {
+  // Check incoming #sync=v1.<token> hash from QR code scan (on load and on hashchange)
+  async function consumeIncomingSyncHash(rerender = false) {
+    const incomingToken = extractSyncTokenFromHash(location.hash);
+    if (!incomingToken) return;
     try {
       const payload = await decodeSyncPayload(incomingToken);
       const { stats, updatedOverrides } = await applyMobileSyncPayload(payload, {
@@ -685,6 +688,8 @@ async function init() {
       });
       if (updatedOverrides) overrides = updatedOverrides;
       history.replaceState(null, "", location.pathname + location.search);
+      mobileSnapshot = await db.getMeta(MOBILE_SNAPSHOT_META_KEY);
+      if (rerender) rebuildAndRender(lastStats);
       showToast(t("sync.received", {
         bp: stats.blueprintsLog + stats.blueprintsManual,
         cart: stats.cartCount,
@@ -694,6 +699,8 @@ async function init() {
       showToast(t("sync.failed", { msg: err.message }), "err");
     }
   }
+  await consumeIncomingSyncHash(false);
+  window.addEventListener("hashchange", () => consumeIncomingSyncHash(true));
   mobileSnapshot = await db.getMeta(MOBILE_SNAPSHOT_META_KEY);
 
   rebuildAndRender(lastStats);

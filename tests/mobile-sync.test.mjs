@@ -43,6 +43,15 @@ test("QR encoder produces valid matrix, finder patterns, and SVG across versions
   // Dark module at (size - 8, 8)
   assert.equal(small.modules[small.size - 8][8], 1);
 
+  // Version >= 7 must draw row-6 / col-6 alignment patterns over timing lines (not skip them)
+  const v7 = encodeQrMatrix("A".repeat(150));
+  assert.equal(v7.version, 7);
+  for (const [ar, ac] of [[6, 22], [22, 6], [22, 22], [22, 38], [38, 22], [38, 38]]) {
+    assert.equal(v7.modules[ar][ac], 1, `alignment center (${ar},${ac}) must be dark`);
+    assert.equal(v7.modules[ar - 1][ac], 0, `alignment inner ring (${ar - 1},${ac}) must be light`);
+    assert.equal(v7.modules[ar - 2][ac], 1, `alignment outer ring (${ar - 2},${ac}) must be dark`);
+  }
+
   const svgRes = renderQrSvg("https://example.com/#sync=v1." + "A".repeat(400));
   assert.ok(svgRes.version >= 10);
   assert.match(svgRes.svg, /^<svg[^>]+viewBox="0 0 \d+ \d+"[^>]*><rect[^>]+#ffffff[^>]*\/><path d="M/);
@@ -73,13 +82,16 @@ test("mobile sync URL round-trip restores blueprints, KPI summary, cart, lastBui
   saveSavedLoadouts([{
     id: "sl-1",
     name: "Hornet PvE",
+    note: "",
     shipClass: "ANVL_Hornet",
     shipName: "F7C Hornet",
-    presetId: "pve",
-    mode: "auto",
+    ruleId: "pve",
+    ruleName: "PvE 賞金",
+    buildMode: "auto",
     powerMode: "scm",
-    overrides: {},
-    missileOverrides: {},
+    manualPipsByMode: {},
+    slotsData: [{ port: "hardpoint_shield_1", category: "Shield", removed: false, itemClass: "SHLD_GODI_S01_FR66_SCItem", missileClass: "", missileRemoved: false }],
+    summary: { burstDps: 2000, sustainedDps: 1500, shieldHp: 6000, estEm: 4200 },
     savedAt: "2026-12-26T10:00:00Z"
   }], srcStorage);
   srcStorage.setItem(LAST_LOADOUT_KEY, JSON.stringify({
@@ -91,28 +103,40 @@ test("mobile sync URL round-trip restores blueprints, KPI summary, cart, lastBui
   }));
 
   const bpCatalog = {
-    blueprints: Array.from({ length: 50 }, (_, i) => ({ key: `bp_${i}`, name: `BP ${i}` }))
+    blueprints: Array.from({ length: 50 }, (_, i) => ({ normalizedName: `bp_${i}`, name: `BP ${i}` }))
   };
   const data = {
-    meta: { version: "4.10.3-LIVE (13220821)" },
-    playtime: { totalHours: 42.5, sessionCount: 15, avgMinutes: 170, longestMinutes: 310 },
+    meta: { dbVersion: "4.10.3-LIVE", branch: "sc-alpha-4.10.3", changelist: "13220821", versionKey: "4.10.3-live" },
+    playtime: { totalMinutes: 2550, totalHours: 42.5, sessionCount: 15, avgMinutes: 170, longestMinutes: 310 },
     blueprints: {
-      items: bpCatalog.blueprints.map((b, i) => ({
-        key: b.key,
-        foundInLog: i === 2 || i === 19,
-        foundManual: i === 5
+      totalCount: 50,
+      foundCount: 3,
+      list: bpCatalog.blueprints.map((b, i) => ({
+        normalizedName: b.normalizedName,
+        found: i === 2 || i === 19 || i === 5,
+        foundSource: (i === 2 || i === 19) ? "log" : (i === 5 ? "manual" : "none"),
+        foundAtUtc: ""
       }))
     },
     contracts: {
-      summary: { accepted: 30, completed: 27, failed: 3 },
-      topContracts: [{ name: "ERT Bounty", accepted: 10, completed: 10, failed: 0, bpDrops: 2 }]
+      acceptedCount: 30,
+      completedCount: 27,
+      failedCount: 3,
+      completionRate: 90,
+      topContracts: [
+        { title: "極高風險目標", enTitle: "ERT Bounty", accepted: 10, completed: 10, failed: 0, bpDrops: 2 },
+        { title: "VHRT Bounty", enTitle: "VHRT Bounty", accepted: 20, completed: 17, failed: 3, bpDrops: 1 }
+      ]
     },
     career: {
       ships: [{ name: "ANVL_Hornet", count: 12 }],
       systems: { Stanton: 20, Pyro: 5 }
     }
   };
-  const overrides = { manualBlueprints: { bp_5: "2026-12-26T00:00:00Z" }, contractRewards: {} };
+  const overrides = {
+    manualBlueprints: { bp_5: { found: true, updatedAtUtc: "2026-12-26T00:00:00Z" } },
+    contractRewards: { "ert bounty": 115000 }
+  };
 
   const syncRes = await buildSyncUrl({
     baseUrl: "https://example.github.io/wolfsctool/index.html",
@@ -143,28 +167,43 @@ test("mobile sync URL round-trip restores blueprints, KPI summary, cart, lastBui
   assert.equal(stats.cartCount, 1);
   assert.equal(stats.savedCount, 1);
   assert.equal(stats.hasLastBuild, true);
-  assert.ok(updatedOverrides.manualBlueprints.bp_5);
+  assert.equal(updatedOverrides.manualBlueprints.bp_5.found, true);
+  assert.equal(updatedOverrides.contractRewards["ert bounty"], 115000);
   assert.equal(loadCart(dstStorage).length, 1);
   assert.equal(loadCart(dstStorage)[0].bought, true);
-  assert.equal(loadSavedLoadouts(dstStorage).length, 1);
+  const restoredSaved = loadSavedLoadouts(dstStorage);
+  assert.equal(restoredSaved.length, 1);
+  assert.equal(restoredSaved[0].slotsData[0].itemClass, "SHLD_GODI_S01_FR66_SCItem");
 
   const snapshot = await dstDb.getMeta(MOBILE_SNAPSHOT_META_KEY);
   const emptyDash = {
-    meta: { version: "", versionKey: "" },
-    playtime: { totalHours: 0, sessionCount: 0, avgMinutes: 0, longestMinutes: 0 },
+    meta: { dbVersion: "", branch: "", changelist: "", versionKey: "" },
+    playtime: { totalMinutes: 0, totalHours: 0, sessionCount: 0, avgMinutes: 0, longestMinutes: 0 },
     blueprints: {
-      found: 0, foundInLog: 0, foundManual: 0, missing: 50, completionPct: 0,
-      items: bpCatalog.blueprints.map((b) => ({ key: b.key, foundInLog: false, foundManual: b.key === "bp_5", status: b.key === "bp_5" ? "manual" : "missing" }))
+      totalCount: 50,
+      foundCount: 1,
+      list: bpCatalog.blueprints.map((b) => ({
+        normalizedName: b.normalizedName,
+        found: b.normalizedName === "bp_5",
+        foundSource: b.normalizedName === "bp_5" ? "manual" : "none",
+        foundAtUtc: ""
+      }))
     },
-    contracts: { summary: { accepted: 0, completed: 0, failed: 0, completionRate: 0 }, topContracts: [] },
+    contracts: { acceptedCount: 0, completedCount: 0, failedCount: 0, completionRate: 0, topContracts: [], history: [] },
     career: { ships: [], systems: {} }
   };
   applyMobileSnapshotToData(emptyDash, snapshot);
-  assert.equal(emptyDash.meta.version, "4.10.3-LIVE (13220821)");
+  assert.equal(emptyDash.meta.dbVersion, "4.10.3-LIVE");
+  assert.equal(emptyDash.meta.changelist, "13220821");
   assert.equal(emptyDash.playtime.totalHours, 42.5);
-  assert.equal(emptyDash.blueprints.found, 3);
-  assert.equal(emptyDash.blueprints.foundInLog, 2);
-  assert.equal(emptyDash.contracts.topContracts[0].name, "ERT Bounty");
+  assert.equal(emptyDash.blueprints.foundCount, 3);
+  assert.equal(emptyDash.blueprints.list[2].foundSource, "log");
+  assert.equal(emptyDash.contracts.acceptedCount, 30);
+  assert.equal(emptyDash.contracts.completedCount, 27);
+  assert.equal(emptyDash.contracts.topContracts.length, 2);
+  assert.equal(emptyDash.contracts.topContracts[0].title, "極高風險目標");
+  assert.equal(emptyDash.contracts.topContracts[0].enTitle, "ERT Bounty");
+  assert.equal(emptyDash.contracts.topContracts[0].bpDrops, 2);
   assert.equal(emptyDash.career.ships[0].name, "ANVL_Hornet");
 });
 

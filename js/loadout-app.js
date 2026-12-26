@@ -1401,6 +1401,8 @@ async function init() {
           closeDialog($("saved-modal-backdrop"));
           const res = await buildSyncUrl({ baseUrl: location.href });
           currentSyncUrl = res.url;
+          const copyBtn = $("btn-copy-sync-link");
+          if (copyBtn) copyBtn.dataset.syncUrl = res.url;
           const svgWrap = $("sync-qr-svg-wrap");
           const metaEl = $("sync-qr-meta");
           const warnEl = $("sync-qr-warn");
@@ -1428,8 +1430,9 @@ async function init() {
       };
     }
 
-    const incomingToken = extractSyncTokenFromHash(location.hash);
-    if (incomingToken) {
+    async function consumeIncomingSyncHash(applyLastBuildNow = false) {
+      const incomingToken = extractSyncTokenFromHash(location.hash);
+      if (!incomingToken) return;
       try {
         const payload = await decodeSyncPayload(incomingToken);
         const { stats } = await applyMobileSyncPayload(payload, { dbApi: db });
@@ -1442,6 +1445,10 @@ async function init() {
         state.cart = loadCart();
         cartSaved.updateSavedBadge();
         cartSaved.updateCartBadge();
+        if (applyLastBuildNow) {
+          renderPresets();
+          restoreLastBuild();
+        }
         showToast(t("sync.received", {
           bp: stats.blueprintsLog + stats.blueprintsManual,
           cart: stats.cartCount,
@@ -1451,6 +1458,8 @@ async function init() {
         showToast(t("sync.failed", { msg: err.message }));
       }
     }
+    await consumeIncomingSyncHash(false);
+    window.addEventListener("hashchange", () => consumeIncomingSyncHash(true));
 
     renderPresets();
     if (!loadLastBuild()) {

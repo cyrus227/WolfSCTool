@@ -166,11 +166,17 @@ function drawFunctionPatterns(version, size) {
     setFn(i, 6, i % 2 === 0);
   }
 
-  // Alignment patterns
+  // Alignment patterns (skip only the 3 corners overlapping the finder patterns;
+  // row-6 / col-6 alignment patterns intentionally overlap the timing patterns)
   const pos = ALIGN_POS[version];
-  for (const r of pos) {
-    for (const c of pos) {
-      if (fn[r][c]) continue;
+  const last = pos.length - 1;
+  for (let ri = 0; ri < pos.length; ri++) {
+    for (let ci = 0; ci < pos.length; ci++) {
+      if ((ri === 0 && ci === 0) || (ri === 0 && ci === last) || (ri === last && ci === 0)) {
+        continue;
+      }
+      const r = pos[ri];
+      const c = pos[ci];
       for (let dr = -2; dr <= 2; dr++) {
         for (let dc = -2; dc <= 2; dc++) {
           const dark = Math.max(Math.abs(dr), Math.abs(dc)) !== 1;

@@ -126,28 +126,36 @@ export function buildMobileSyncPayload({
   bpCatalog = null,
   overrides = null,
   storage = globalThis.localStorage,
-  includeSavedLoadouts = true
+  includeSavedLoadouts = true,
+  maxTopContracts = 40
 } = {}) {
   const payload = {
     v: 1,
     t: Math.floor(Date.now() / 1000)
   };
 
-  // 1. Blueprints bitsets (against blueprints_catalog.json order)
+  // 1. Blueprints bitsets (against blueprints_catalog.json normalizedName order)
   const catalogList = Array.isArray(bpCatalog?.blueprints) ? bpCatalog.blueprints : [];
   if (catalogList.length > 0) {
     const logIdx = [];
     const manIdx = [];
     const manualMap = overrides?.manualBlueprints || {};
-    const logFoundMap = new Set();
-    if (Array.isArray(data?.blueprints?.items)) {
-      for (const it of data.blueprints.items) {
-        if (it.foundInLog && it.key) logFoundMap.add(it.key);
+    const logFoundSet = new Set();
+    const bpList = Array.isArray(data?.blueprints?.list) ? data.blueprints.list : [];
+    for (const it of bpList) {
+      const norm = it.normalizedName || it.key;
+      if (norm && (it.foundSource === "log" || (it.found && it.foundSource !== "manual"))) {
+        logFoundSet.add(norm);
       }
     }
     catalogList.forEach((bp, i) => {
-      if (logFoundMap.has(bp.key)) logIdx.push(i);
-      if (manualMap[bp.key]) manIdx.push(i);
+      const norm = bp.normalizedName || bp.key;
+      if (!norm) return;
+      if (logFoundSet.has(norm)) logIdx.push(i);
+      const man = manualMap[norm];
+      if (man === true || (man && typeof man === "object" && man.found === true) || typeof man === "string") {
+        manIdx.push(i);
+      }
     });
     const logB = encodeBitset(logIdx, catalogList.length);
     const manB = encodeBitset(manIdx, catalogList.length);
@@ -158,25 +166,45 @@ export function buildMobileSyncPayload({
     }
   }
 
-  // 2. Dashboard KPI & career highlights (summary only, no raw history rows)
-  if (data && (data.playtime?.sessionCount > 0 || data.contracts?.summary?.accepted > 0)) {
+  // 2. Dashboard KPI, merged contracts & career highlights (no raw chronological history rows)
+  const hasPlaytime = (data?.playtime?.sessionCount || 0) > 0;
+  const hasContracts = (data?.contracts?.acceptedCount || 0) > 0 || (data?.contracts?.completedCount || 0) > 0;
+  const customRewards = overrides?.contractRewards && typeof overrides.contractRewards === "object"
+    ? overrides.contractRewards
+    : null;
+  const hasCustomRewards = Boolean(customRewards && Object.keys(customRewards).length > 0);
+
+  if (data && (hasPlaytime || hasContracts || hasCustomRewards)) {
     const dash = {};
-    if (data.meta?.version) dash.ver = data.meta.version;
-    if (data.playtime?.sessionCount > 0) {
-      dash.h = Number((data.playtime.totalHours || 0).toFixed(1));
+    if (data.meta?.dbVersion || data.meta?.branch) dash.ver = data.meta.dbVersion || data.meta.branch;
+    if (data.meta?.changelist) dash.cl = data.meta.changelist;
+    if (data.meta?.versionKey) dash.vk = data.meta.versionKey;
+    if (hasPlaytime) {
+      dash.m = Math.round((data.playtime.totalMinutes || (data.playtime.totalHours || 0) * 60) * 10) / 10;
       dash.s = data.playtime.sessionCount || 0;
       dash.avg = Math.round(data.playtime.avgMinutes || 0);
       dash.max = Math.round(data.playtime.longestMinutes || 0);
     }
-    const cs = data.contracts?.summary;
-    if (cs && (cs.accepted > 0 || cs.completed > 0)) {
-      dash.ct = [cs.accepted || 0, cs.completed || 0, cs.failed || 0];
+    if (hasContracts) {
+      dash.ct = [
+        data.contracts.acceptedCount || 0,
+        data.contracts.completedCount || 0,
+        data.contracts.failedCount || 0
+      ];
+      const topCt = (data.contracts.topContracts || []).slice(0, maxTopContracts);
+      if (topCt.length) {
+        dash.top = topCt.map((c) => [
+          c.title || "",
+          c.enTitle && c.enTitle !== c.title ? c.enTitle : "",
+          c.accepted || 0,
+          c.completed || 0,
+          c.failed || 0,
+          c.bpDrops || 0
+        ]);
+      }
     }
-    const topCt = (data.contracts?.topContracts || []).slice(0, 8);
-    if (topCt.length) {
-      dash.top = topCt.map((c) => [c.name, c.accepted || 0, c.completed || 0, c.failed || 0, c.bpDrops || 0]);
-    }
-    const ships = (data.career?.ships || []).slice(0, 5);
+    if (hasCustomRewards) dash.rw = customRewards;
+    const ships = (data.career?.ships || []).slice(0, 8);
     if (ships.length) dash.sh = ships.map((x) => [x.name, x.count]);
     const sys = data.career?.systems;
     if (sys && Object.keys(sys).length) dash.sys = sys;
@@ -213,14 +241,24 @@ export function buildMobileSyncPayload({
       lo.saved = saved.slice(0, 12).map((s) => ({
         id: s.id,
         name: s.name,
+        note: s.note || "",
+        savedAt: s.savedAt || "",
         shipClass: s.shipClass,
         shipName: s.shipName,
-        presetId: s.presetId,
-        mode: s.mode,
-        powerMode: s.powerMode,
-        overrides: s.overrides,
-        missileOverrides: s.missileOverrides,
-        savedAt: s.savedAt
+        ruleId: s.ruleId || "",
+        ruleName: s.ruleName || "",
+        powerMode: s.powerMode || "scm",
+        buildMode: s.buildMode || "custom",
+        manualPipsByMode: s.manualPipsByMode || {},
+        slotsData: (s.slotsData || []).map((sd) => [
+          sd.port || "",
+          sd.category || "",
+          sd.removed ? 1 : 0,
+          sd.itemClass || "",
+          sd.missileClass || "",
+          sd.missileRemoved ? 1 : 0
+        ]),
+        summary: s.summary || null
       }));
     }
   }
@@ -242,10 +280,23 @@ export async function buildSyncUrl({
   let token = await encodeSyncPayload(payload);
   let url = `${cleanBase}${SYNC_HASH_PREFIX}${token}`;
 
-  // If payload exceeds comfortable QR scan limit, drop saved loadouts list first to keep QR crisp
+  // If payload exceeds comfortable QR scan limit, drop saved loadouts list first,
+  // then cap merged contracts to top 15 so QR stays crisp and scannable.
   if (url.length > QR_SAFE_URL_LIMIT && payload.lo?.saved?.length) {
     trimmedSaved = true;
-    payload = buildMobileSyncPayload({ data, bpCatalog, overrides, storage, includeSavedLoadouts: false });
+    payload = buildMobileSyncPayload({ data, bpCatalog, overrides, storage, includeSavedLoadouts: false, maxTopContracts: 40 });
+    token = await encodeSyncPayload(payload);
+    url = `${cleanBase}${SYNC_HASH_PREFIX}${token}`;
+  }
+  if (url.length > QR_SAFE_URL_LIMIT && (payload.dash?.top?.length || 0) > 15) {
+    payload = buildMobileSyncPayload({
+      data,
+      bpCatalog,
+      overrides,
+      storage,
+      includeSavedLoadouts: !trimmedSaved,
+      maxTopContracts: 15
+    });
     token = await encodeSyncPayload(payload);
     url = `${cleanBase}${SYNC_HASH_PREFIX}${token}`;
   }
@@ -283,28 +334,44 @@ export async function applyMobileSyncPayload(payload, {
   const catalogList = Array.isArray(bpCatalog?.blueprints) ? bpCatalog.blueprints : [];
   let updatedOverrides = null;
   let logKeys = [];
+  const syncedIso = new Date((payload.t || Math.floor(Date.now() / 1000)) * 1000).toISOString();
 
   if (payload.bp && catalogList.length > 0) {
     const logIndices = decodeBitset(payload.bp.l, catalogList.length);
     const manIndices = decodeBitset(payload.bp.m, catalogList.length);
-    logKeys = logIndices.map((i) => catalogList[i]?.key).filter(Boolean);
+    logKeys = logIndices.map((i) => catalogList[i]?.normalizedName || catalogList[i]?.key).filter(Boolean);
     stats.blueprintsLog = logKeys.length;
     stats.blueprintsManual = manIndices.length;
 
-    if (dbApi?.getMeta && dbApi?.saveMeta && manIndices.length > 0) {
+    if (dbApi?.getMeta && dbApi?.saveMeta && (manIndices.length > 0 || payload.dash?.rw)) {
       const existing = (await dbApi.getMeta("overrides")) || { manualBlueprints: {}, contractRewards: {} };
       const mergedManual = { ...(existing.manualBlueprints || {}) };
-      const syncedIso = new Date((payload.t || Math.floor(Date.now() / 1000)) * 1000).toISOString();
       for (const i of manIndices) {
-        const key = catalogList[i]?.key;
-        if (key && !mergedManual[key]) mergedManual[key] = syncedIso;
+        const norm = catalogList[i]?.normalizedName || catalogList[i]?.key;
+        if (norm && !mergedManual[norm]) {
+          mergedManual[norm] = { found: true, updatedAtUtc: syncedIso };
+        }
       }
+      const mergedRewards = {
+        ...(existing.contractRewards || {}),
+        ...(payload.dash?.rw && typeof payload.dash.rw === "object" ? payload.dash.rw : {})
+      };
       updatedOverrides = {
         manualBlueprints: mergedManual,
-        contractRewards: existing.contractRewards || {}
+        contractRewards: mergedRewards
       };
       await dbApi.saveMeta("overrides", updatedOverrides);
     }
+  } else if (dbApi?.getMeta && dbApi?.saveMeta && payload.dash?.rw) {
+    const existing = (await dbApi.getMeta("overrides")) || { manualBlueprints: {}, contractRewards: {} };
+    updatedOverrides = {
+      manualBlueprints: existing.manualBlueprints || {},
+      contractRewards: {
+        ...(existing.contractRewards || {}),
+        ...payload.dash.rw
+      }
+    };
+    await dbApi.saveMeta("overrides", updatedOverrides);
   }
 
   if (dbApi?.saveMeta && (logKeys.length > 0 || payload.dash)) {
@@ -353,7 +420,20 @@ export async function applyMobileSyncPayload(payload, {
       const existing = loadSavedLoadouts(storage);
       const byId = new Map(existing.map((s) => [s.id, s]));
       for (const s of lo.saved) {
-        if (s && s.id) byId.set(s.id, s);
+        if (!s || !s.id) continue;
+        const slotsData = Array.isArray(s.slotsData)
+          ? s.slotsData.map((sd) => (Array.isArray(sd)
+            ? {
+                port: sd[0] || "",
+                category: sd[1] || "",
+                removed: Boolean(sd[2]),
+                itemClass: sd[3] || "",
+                missileClass: sd[4] || "",
+                missileRemoved: Boolean(sd[5])
+              }
+            : sd))
+          : [];
+        byId.set(s.id, { ...s, slotsData });
       }
       saveSavedLoadouts([...byId.values()], storage);
       stats.savedCount = lo.saved.length;
@@ -366,58 +446,70 @@ export async function applyMobileSyncPayload(payload, {
 export function applyMobileSnapshotToData(data, snapshot) {
   if (!data || !snapshot) return data;
 
-  // Apply log-detected blueprint keys
+  // Apply log-detected blueprint normalizedNames to parser.js schema (blueprints.list)
   const logSet = new Set(snapshot.logBlueprintKeys || []);
-  if (logSet.size > 0 && Array.isArray(data.blueprints?.items)) {
-    let found = 0;
-    let foundInLog = 0;
-    let foundManual = 0;
-    for (const item of data.blueprints.items) {
-      if (logSet.has(item.key)) {
-        item.foundInLog = true;
-        item.status = "log";
-        if (!item.foundAt) item.foundAt = snapshot.syncedAt;
+  const bpList = Array.isArray(data.blueprints?.list) ? data.blueprints.list : [];
+  if (logSet.size > 0 && bpList.length > 0) {
+    let foundCount = 0;
+    for (const item of bpList) {
+      const norm = item.normalizedName || item.key;
+      if (norm && logSet.has(norm) && !item.found) {
+        item.found = true;
+        item.foundSource = "log";
+        if (!item.foundAtUtc) item.foundAtUtc = snapshot.syncedAt;
       }
-      if (item.foundInLog) foundInLog++;
-      else if (item.foundManual) foundManual++;
-      if (item.foundInLog || item.foundManual) found++;
+      if (item.found) foundCount++;
     }
-    const total = data.blueprints.items.length;
-    data.blueprints.found = found;
-    data.blueprints.foundInLog = foundInLog;
-    data.blueprints.foundManual = foundManual;
-    data.blueprints.missing = Math.max(0, total - found);
-    data.blueprints.completionPct = total ? Number(((found / total) * 100).toFixed(1)) : 0;
+    data.blueprints.foundCount = foundCount;
   }
 
   const dash = snapshot.dash;
   if (!dash) return data;
 
   if (dash.ver) {
-    data.meta.version = dash.ver;
-    data.meta.versionKey = dash.ver;
+    data.meta.dbVersion = dash.ver;
+    if (!data.meta.branch) data.meta.branch = dash.ver;
   }
-  if (typeof dash.h === "number") {
-    data.playtime.totalHours = dash.h;
+  if (dash.cl) data.meta.changelist = dash.cl;
+  if (dash.vk) data.meta.versionKey = dash.vk;
+
+  if (typeof dash.m === "number" || typeof dash.h === "number") {
+    const totalMin = typeof dash.m === "number" ? dash.m : Math.round((dash.h || 0) * 600) / 10;
+    data.playtime.totalMinutes = totalMin;
+    data.playtime.totalHours = Math.round((totalMin / 60) * 100) / 100;
     data.playtime.sessionCount = dash.s || 0;
     data.playtime.avgMinutes = dash.avg || 0;
     data.playtime.longestMinutes = dash.max || 0;
   }
   if (Array.isArray(dash.ct)) {
     const [acc, comp, fail] = dash.ct;
-    data.contracts.summary.accepted = acc || 0;
-    data.contracts.summary.completed = comp || 0;
-    data.contracts.summary.failed = fail || 0;
-    data.contracts.summary.completionRate = acc ? Number(((comp / acc) * 100).toFixed(1)) : 0;
+    data.contracts.acceptedCount = acc || 0;
+    data.contracts.completedCount = comp || 0;
+    data.contracts.failedCount = fail || 0;
+    data.contracts.completionRate = acc ? Math.round((comp / acc) * 1000) / 10 : 0;
   }
   if (Array.isArray(dash.top)) {
-    data.contracts.topContracts = dash.top.map((r) => ({
-      name: r[0] || "",
-      accepted: r[1] || 0,
-      completed: r[2] || 0,
-      failed: r[3] || 0,
-      bpDrops: r[4] || 0
-    }));
+    data.contracts.topContracts = dash.top.map((r) => {
+      // Supports new 6-tuple [title, enTitle, acc, comp, fail, bpDrops] and legacy 5-tuple
+      if (r.length >= 6) {
+        return {
+          title: r[0] || "",
+          enTitle: r[1] || r[0] || "",
+          accepted: r[2] || 0,
+          completed: r[3] || 0,
+          failed: r[4] || 0,
+          bpDrops: r[5] || 0
+        };
+      }
+      return {
+        title: r[0] || "",
+        enTitle: r[0] || "",
+        accepted: r[1] || 0,
+        completed: r[2] || 0,
+        failed: r[3] || 0,
+        bpDrops: r[4] || 0
+      };
+    });
   }
   if (Array.isArray(dash.sh)) {
     data.career.ships = dash.sh.map((r) => ({ name: r[0] || "", count: r[1] || 0 }));
