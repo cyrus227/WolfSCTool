@@ -22,13 +22,52 @@
   'use strict';
 
   var CATEGORIES = [
-    { key: 'cargo', label: '貨運' },
-    { key: 'salvage', label: '打撈' },
-    { key: 'mining', label: '採礦' },
-    { key: 'bounty', label: '賞金' },
-    { key: 'investigation', label: '調查' },
-    { key: 'other', label: '其他' }
+    { key: 'cargo', label: '貨運', labelEn: 'Cargo' },
+    { key: 'salvage', label: '打撈', labelEn: 'Salvage' },
+    { key: 'mining', label: '採礦', labelEn: 'Mining' },
+    { key: 'bounty', label: '賞金', labelEn: 'Bounty' },
+    { key: 'investigation', label: '調查', labelEn: 'Investigation' },
+    { key: 'other', label: '其他', labelEn: 'Other' }
   ];
+
+  // i18n bridge (js/i18n.js, loaded later as a module via app.js): read
+  // dynamically on every render; absent bridge = zh-Hant fallback strings.
+  function i18nBridge() {
+    var bridge = (typeof globalThis !== 'undefined') ? globalThis.__WolfI18n : null;
+    return (bridge && typeof bridge.t === 'function') ? bridge : null;
+  }
+  function currentLang() {
+    var bridge = i18nBridge();
+    return (bridge && typeof bridge.getLang === 'function' && bridge.getLang() === 'en')
+      ? 'en' : 'zh-Hant';
+  }
+  function interpolate(template, vars) {
+    return String(template).replace(/\{(\w+)\}/g, function (match, name) {
+      return (vars && Object.prototype.hasOwnProperty.call(vars, name))
+        ? String(vars[name]) : match;
+    });
+  }
+  function L(key, zhFallback, vars) {
+    var bridge = i18nBridge();
+    if (bridge) {
+      var value = bridge.t(key, vars);
+      if (value && value !== key) return value;
+    }
+    return interpolate(zhFallback, vars);
+  }
+  // Region tokens produced by unmodified core modules / the bridge payload.
+  var CORE_TOKENS_EN = {
+    '亞太 (ASIA / AUS)': 'Asia-Pacific (ASIA / AUS)',
+    '美洲 (US)': 'Americas (US)',
+    '美服 (US)': 'Americas (US)',
+    '歐洲 (EU)': 'Europe (EU)',
+    '歐服 (EU)': 'Europe (EU)',
+    '其他區域': 'Other region',
+    '未知地點 (Unknown)': 'Unknown location'
+  };
+  function coreToken(value) {
+    return (currentLang() === 'en' && CORE_TOKENS_EN[value]) ? CORE_TOKENS_EN[value] : value;
+  }
 
   function fmt(n) {
     return (n === null || n === undefined || isNaN(n)) ? '--' : Number(n).toLocaleString('en-US');
@@ -39,10 +78,11 @@
     return min >= 60 ? Math.floor(min / 60) + 'h ' + (min % 60) + 'm' : min + 'm';
   }
   function categoryLabel(key) {
+    var en = currentLang() === 'en';
     for (var i = 0; i < CATEGORIES.length; i++) {
-      if (CATEGORIES[i].key === key) return CATEGORIES[i].label;
+      if (CATEGORIES[i].key === key) return en ? CATEGORIES[i].labelEn : CATEGORIES[i].label;
     }
-    return '其他';
+    return en ? 'Other' : '其他';
   }
   function validCategory(key) {
     return CATEGORIES.some(function (c) { return c.key === key; }) ? key : 'other';
@@ -186,7 +226,7 @@
   function applyConnectCollapse() {
     if (connectBody) connectBody.classList.toggle('hidden', !connectExpanded);
     if (connectToggle) {
-      connectToggle.textContent = connectExpanded ? '摺疊' : '展開';
+      connectToggle.textContent = connectExpanded ? L('common.collapse', '摺疊') : L('common.expand', '展開');
       connectToggle.setAttribute('aria-expanded', connectExpanded ? 'true' : 'false');
     }
   }
@@ -200,6 +240,25 @@
   applyConnectCollapse();
   var statusEl = document.getElementById('wolf-mfd-status');
   var detailEl = document.getElementById('wolf-mfd-detail');
+  var statusState = { key: 'mfd.statusOffline', fallback: 'Wolf MFD 未連線', vars: null };
+  var detailState = null;
+  function renderStatus() {
+    if (statusEl) statusEl.textContent = L(statusState.key, statusState.fallback, statusState.vars);
+    if (detailEl) {
+      detailEl.textContent = detailState
+        ? L('mfd.detail', '{region} · {label} · 時薪 {rate} aUEC/hr · 餘額 {balance} aUEC', {
+            region: coreToken(detailState.region),
+            label: coreToken(detailState.label),
+            rate: detailState.rate,
+            balance: detailState.balance
+          })
+        : '';
+    }
+  }
+  function setStatus(key, fallback) {
+    statusState = { key: key, fallback: fallback, vars: null };
+    renderStatus();
+  }
   var connected = false;
   var retryMs = 15000;
   var timer = null;
@@ -293,15 +352,15 @@
     clearChildren(body);
     if (!rows.length) {
       if (hint) hint.textContent = connected
-        ? '尚無合約實測資料（完成合約並入帳後顯示）。'
-        : 'Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示玩法時薪。';
+        ? L('mfd.noMeasured', '尚無合約實測資料（完成合約並入帳後顯示）。')
+        : L('mfd.playstylesHintOffline', 'Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示玩法時薪。');
       return;
     }
     if (hint) hint.textContent = '';
     var list = computePlaystyleGroups(rows, mfdCategories);
     list.forEach(function (g) {
       var tr = document.createElement('tr');
-      tr.appendChild(td(g.label));
+      tr.appendChild(td(currentLang() === 'en' ? categoryLabel(g.category) : g.label));
       tr.appendChild(td(String(g.completions || 0)));
       tr.appendChild(td(fmt(Math.round(g.totalIncomeAuec))));
       tr.appendChild(td(g.estimatedTotalDurationMs > 0 ? fmtDuration(g.estimatedTotalDurationMs) : '--'));
@@ -317,8 +376,8 @@
     clearChildren(body);
     if (!rows.length) {
       if (hint) hint.textContent = connected
-        ? '尚無合約實測資料（完成合約並入帳後顯示）。'
-        : 'Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示實測排行。';
+        ? L('mfd.noMeasured', '尚無合約實測資料（完成合約並入帳後顯示）。')
+        : L('mfd.contractsHintOffline', 'Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示實測排行。');
       return;
     }
     if (hint) hint.textContent = '';
@@ -328,11 +387,13 @@
       var tdName = document.createElement('td');
       var nameInfo = lookupContractName(r.c.name);
       var strong = document.createElement('strong');
-      strong.textContent = (nameInfo && nameInfo.title)
-        ? nameInfo.title
-        : (cleanContractName(r.c.name) || r.c.name); // 對照不到至少去標籤顯示
+      strong.textContent = (currentLang() === 'en' && nameInfo && nameInfo.enTitle)
+        ? nameInfo.enTitle
+        : ((nameInfo && nameInfo.title)
+          ? nameInfo.title
+          : (cleanContractName(r.c.name) || r.c.name)); // 對照不到至少去標籤顯示
       tdName.appendChild(strong);
-      if (nameInfo && nameInfo.enTitle &&
+      if (currentLang() !== 'en' && nameInfo && nameInfo.enTitle &&
           normContractName(nameInfo.enTitle) !== normContractName(nameInfo.title)) {
         var sub = document.createElement('span');
         sub.className = 'contract-name-sub';
@@ -343,11 +404,11 @@
       var tdCat = document.createElement('td');
       var select = document.createElement('select');
       select.className = 'select-input';
-      select.setAttribute('aria-label', '分類 ' + r.c.name);
+      select.setAttribute('aria-label', L('mfd.categoryAria', '分類 {name}', { name: r.c.name }));
       CATEGORIES.forEach(function (cat) {
         var opt = document.createElement('option');
         opt.value = cat.key;
-        opt.textContent = cat.label;
+        opt.textContent = categoryLabel(cat.key);
         select.appendChild(opt);
       });
       select.value = r.category;
@@ -376,7 +437,7 @@
       var checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
       checkbox.checked = r.isExcluded;
-      checkbox.setAttribute('aria-label', '不計 ' + r.c.name);
+      checkbox.setAttribute('aria-label', L('mfd.excludeAria', '不計 {name}', { name: r.c.name }));
       checkbox.addEventListener('change', function () {
         var list = loadExcluded();
         if (checkbox.checked) {
@@ -398,7 +459,7 @@
       return JSON.stringify({
         w: currentWindow, data: windowData(),
         excluded: loadExcluded(), categories: loadCategoryOverrides(), connected: connected,
-        names: contractNameSig
+        names: contractNameSig, lang: currentLang()
       });
     } catch (e) { return String(Date.now()); }
   }
@@ -446,15 +507,26 @@
     if (v === null || v === undefined || v === '') return '--';
     var d = new Date(v);
     if (isNaN(d.getTime())) return String(v);
-    return d.toLocaleString('zh-TW', { hour12: false });
+    var bridge = i18nBridge();
+    var locale = (bridge && typeof bridge.formatDateLocale === 'function')
+      ? bridge.formatDateLocale() : 'zh-TW';
+    return d.toLocaleString(locale, { hour12: false });
   }
 
-  function setBlackboxHint(text) {
+  var blackboxHintState = { key: 'mfd.blackboxHintOffline', fallback: 'Wolf MFD 未連線，連線後顯示黑盒子事件。' };
+  var blackboxTitleState = null; // { kind: 'loading' | 'failed' } while no record is drawn
+  function renderBlackboxHint() {
     var hint = document.getElementById('wolf-mfd-blackbox-hint');
-    if (hint) hint.textContent = text;
+    if (hint) hint.textContent = blackboxHintState
+      ? L(blackboxHintState.key, blackboxHintState.fallback) : '';
+  }
+  function setBlackboxHint(key, fallback) {
+    blackboxHintState = key ? { key: key, fallback: fallback } : null;
+    renderBlackboxHint();
   }
 
   function clearBlackboxDetail() {
+    blackboxTitleState = null;
     var title = document.getElementById('wolf-mfd-blackbox-detail-title');
     var legend = document.getElementById('wolf-mfd-blackbox-legend');
     var events = document.getElementById('wolf-mfd-blackbox-events');
@@ -465,7 +537,7 @@
     if (canvas) canvas.style.display = 'none';
   }
 
-  function resetBlackbox(hintText) {
+  function resetBlackbox(hintKey, hintFallback) {
     blackboxList = [];
     blackboxListSig = '';
     blackboxSummarySig = null;
@@ -473,7 +545,7 @@
     blackboxRecordCache = {};
     clearChildren(document.getElementById('wolf-mfd-blackbox-body'));
     clearBlackboxDetail();
-    setBlackboxHint(hintText);
+    setBlackboxHint(hintKey, hintFallback);
   }
 
   function renderBlackboxList() {
@@ -486,10 +558,11 @@
     blackboxListSig = sig;
     clearChildren(body);
     if (!blackboxList.length) {
-      setBlackboxHint(connected ? '尚無黑盒子事件。' : 'Wolf MFD 未連線，連線後顯示黑盒子事件。');
+      if (connected) setBlackboxHint('mfd.blackboxHintEmpty', '尚無黑盒子事件。');
+      else setBlackboxHint('mfd.blackboxHintOffline', 'Wolf MFD 未連線，連線後顯示黑盒子事件。');
       return;
     }
-    setBlackboxHint('');
+    setBlackboxHint(null);
     blackboxList.forEach(function (r) {
       var tr = document.createElement('tr');
       if (r.id === selectedBlackboxId) tr.style.background = 'rgba(255,255,255,0.06)';
@@ -502,8 +575,8 @@
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'btn btn-sm btn-secondary';
-      btn.textContent = '查看';
-      btn.setAttribute('aria-label', '查看黑盒子 ' + (r.title || r.id));
+      btn.textContent = L('mfd.view', '查看');
+      btn.setAttribute('aria-label', L('mfd.viewAria', '查看黑盒子 {title}', { title: r.title || r.id }));
       btn.addEventListener('click', function () { selectBlackbox(r.id); });
       tdBtn.appendChild(btn);
       tr.appendChild(tdBtn);
@@ -523,10 +596,10 @@
   }
 
   var SERIES = [
-    { key: 'speedMps', label: '速度', unit: 'm/s', color: '#4cc9f0' },
-    { key: 'radarAltitudeM', label: '雷達高度', unit: 'm', color: '#ffd166' },
-    { key: 'verticalSpeedMps', label: '垂直速度', unit: 'm/s', color: '#06d6a0' },
-    { key: 'gForce', label: 'G 力', unit: 'G', color: '#ef476f' }
+    { key: 'speedMps', labelKey: 'series.speed', label: '速度', unit: 'm/s', color: '#4cc9f0' },
+    { key: 'radarAltitudeM', labelKey: 'series.radarAltitude', label: '雷達高度', unit: 'm', color: '#ffd166' },
+    { key: 'verticalSpeedMps', labelKey: 'series.verticalSpeed', label: '垂直速度', unit: 'm/s', color: '#06d6a0' },
+    { key: 'gForce', labelKey: 'series.gForce', label: 'G 力', unit: 'G', color: '#ef476f' }
   ];
 
   function drawBlackbox(record) {
@@ -537,17 +610,21 @@
     var samples = (record && Array.isArray(record.samples)) ? record.samples.slice() : [];
     var events = (record && Array.isArray(record.events)) ? record.events : [];
     samples.sort(function (a, b) { return (a.t || 0) - (b.t || 0); });
+    blackboxTitleState = null;
     if (title) {
       title.textContent = record
-        ? (record.title || '黑盒子紀錄') + ' · ' + fmtTime(record.triggeredAt) +
-          (record.shipName ? ' · ' + record.shipName : '') +
-          ' · 樣本 ' + samples.length
+        ? L('mfd.recordTitle', '{title} · {time}{ship} · 樣本 {count}', {
+            title: record.title || L('mfd.recordFallback', '黑盒子紀錄'),
+            time: fmtTime(record.triggeredAt),
+            ship: record.shipName ? ' · ' + record.shipName : '',
+            count: samples.length
+          })
         : '';
     }
     clearChildren(eventsEl);
     if (!samples.length) {
       if (canvas) canvas.style.display = 'none';
-      if (legend) legend.textContent = '此紀錄無樣本資料。';
+      if (legend) legend.textContent = L('mfd.noSamples', '此紀錄無樣本資料。');
       return;
     }
     var tMin = samples[0].t || 0;
@@ -573,17 +650,17 @@
         }
       });
       ranges[s.key] = { min: min, max: max };
-      legendParts.push(s.label + ' ' + (min === null ? '--' :
+      legendParts.push(L(s.labelKey, s.label) + ' ' + (min === null ? '--' :
         fmt(Math.round(min * 10) / 10) + '～' + fmt(Math.round(max * 10) / 10) + ' ' + s.unit));
     });
-    if (legend) legend.textContent = '圖例（各自正規化）：' + legendParts.join(' · ') + ' · 白線 = 觸發時刻，虛線 = 事件';
+    if (legend) legend.textContent = L('mfd.legend', '圖例（各自正規化）：{parts} · 白線 = 觸發時刻，虛線 = 事件', { parts: legendParts.join(' · ') });
 
     if (eventsEl) {
       events.forEach(function (ev) {
         var li = document.createElement('li');
         var offset = typeof ev.t === 'number' ? ((ev.t - tMin) / 1000).toFixed(1) + 's' : '--';
-        li.textContent = offset + ' · ' + (ev.title || ev.kind || '事件') +
-          (ev.level ? '（' + ev.level + '）' : '');
+        li.textContent = offset + ' · ' + (ev.title || ev.kind || L('mfd.eventFallback', '事件')) +
+          (ev.level ? L('mfd.eventLevel', '（{level}）', { level: ev.level }) : '');
         eventsEl.appendChild(li);
       });
     }
@@ -638,7 +715,7 @@
       ctx.stroke();
       ctx.lineWidth = 1;
       ctx.fillStyle = '#ffffff';
-      ctx.fillText('觸發', Math.min(x(triggeredAtMs) + 3, width - 30), padT - 5);
+      ctx.fillText(L('mfd.triggerMark', '觸發'), Math.min(x(triggeredAtMs) + 3, width - 30), padT - 5);
     }
 
     SERIES.forEach(function (s) {
@@ -675,13 +752,15 @@
       return;
     }
     var title = document.getElementById('wolf-mfd-blackbox-detail-title');
-    if (title) title.textContent = '載入黑盒子紀錄中…';
+    blackboxTitleState = { kind: 'loading' };
+    if (title) title.textContent = L('mfd.loadingRecord', '載入黑盒子紀錄中…');
     window.WolfScBridge.getBlackBoxRecord(id).then(function (record) {
       blackboxRecordCache[id] = record;
       if (selectedBlackboxId === id && connected) drawBlackbox(record);
     }).catch(function () {
       if (selectedBlackboxId === id && connected && title) {
-        title.textContent = '黑盒子紀錄載入失敗。';
+        blackboxTitleState = { kind: 'failed' };
+        title.textContent = L('mfd.recordLoadFailed', '黑盒子紀錄載入失敗。');
       }
     });
   }
@@ -709,19 +788,19 @@
     }).catch(function () {
       // 抓取失敗不刷 console；下次 poll 摘要仍不同會再試（60 秒節流下限）
       blackboxSummarySig = 'fetched';
-      if (connected && !blackboxList.length) setBlackboxHint('黑盒子清單載入失敗。');
+      if (connected && !blackboxList.length) setBlackboxHint('mfd.blackboxLoadFailed', '黑盒子清單載入失敗。');
     }).then(function () { blackboxFetchInFlight = false; });
   }
 
-  function setOffline(text) {
+  function setOffline(statusKey, statusFallback) {
     connected = false;
     applyMfdOfflineState();
     setConnectExpanded(true); // 未連線展開連線區
-    if (statusEl) statusEl.textContent = text;
-    if (detailEl) detailEl.textContent = '';
+    detailState = null;
+    setStatus(statusKey, statusFallback);
     lastWindows = null;
     renderStats(true);
-    resetBlackbox('Wolf MFD 未連線，連線後顯示黑盒子事件。');
+    resetBlackbox('mfd.blackboxHintOffline', 'Wolf MFD 未連線，連線後顯示黑盒子事件。');
   }
 
   function renderState(state) {
@@ -730,15 +809,13 @@
     applyMfdOfflineState();
     var shard = (state && state.shard) || {};
     var auec = (state && state.auec) || {};
-    var region = shard.region || '--';
-    var label = shard.label || 'Shard --';
-    if (statusEl) statusEl.textContent = 'Wolf MFD 已連線';
-    if (detailEl) {
-      detailEl.textContent =
-        region + ' · ' + label +
-        ' · 時薪 ' + fmt(auec.lastFullHourPerHour) + ' aUEC/hr' +
-        ' · 餘額 ' + fmt(auec.balance) + ' aUEC';
-    }
+    detailState = {
+      region: shard.region || '--',
+      label: shard.label || 'Shard --',
+      rate: fmt(auec.lastFullHourPerHour),
+      balance: fmt(auec.balance)
+    };
+    setStatus('mfd.statusConnected', 'Wolf MFD 已連線');
     var windows = state && state.playstyleStats && state.playstyleStats.windows;
     if (windows && typeof windows === 'object') {
       lastWindows = windows;
@@ -772,7 +849,7 @@
     if (!tabVisible()) return; // 非 Wolf MFD / 合約與收入 tab 不輪詢
     if (inFlight) return; // in-flight guard：ready 事件連發不重疊請求
     if (!window.WolfScBridge.isConfigured()) {
-      setOffline('Wolf MFD 未連線（在 MFD 網站分頁開啟橋接後，於上方填入 API 位址與 token 連線）');
+      setOffline('mfd.statusOfflineHint', 'Wolf MFD 未連線（在 MFD 網站分頁開啟橋接後，於上方填入 API 位址與 token 連線）');
       return; // 未設定不輪詢；configure 事件到達時再啟動
     }
     stopped = false;
@@ -782,7 +859,7 @@
       renderState(state);
       pushPending();
     }).catch(function () {
-      setOffline('Wolf MFD 未連線');
+      setOffline('mfd.statusOffline', 'Wolf MFD 未連線');
       retryMs = Math.min(retryMs * 2, 60000);
     }).then(function () {
       inFlight = false;
@@ -794,28 +871,51 @@
   var apiInput = document.getElementById('wolf-mfd-api');
   var tokenInput = document.getElementById('wolf-mfd-token');
   var connectHint = document.getElementById('wolf-mfd-connect-hint');
-  function setConnectHint(text) { if (connectHint) connectHint.textContent = text; }
+  var connectHintState = null;
+  var tokenSaved = false;
+  function renderConnectHint() {
+    if (connectHint) connectHint.textContent = connectHintState
+      ? L(connectHintState.key, connectHintState.fallback, connectHintState.vars) : '';
+  }
+  function setConnectHint(key, fallback, vars) {
+    connectHintState = key ? { key: key, fallback: fallback, vars: vars || null } : null;
+    renderConnectHint();
+  }
+  function renderTokenPlaceholder() {
+    if (tokenInput) {
+      tokenInput.placeholder = tokenSaved
+        ? L('mfd.tokenSavedPlaceholder', 'Token（已儲存於本分頁）') : 'Token';
+    }
+  }
   if (window.WolfScBridge.isConfigured()) {
-    if (tokenInput) tokenInput.placeholder = 'Token（已儲存於本分頁）';
-    setConnectHint('已儲存連線設定；切到 Wolf MFD 或合約與收入 tab 時自動輪詢。');
+    tokenSaved = true;
+    renderTokenPlaceholder();
+    setConnectHint('mfd.hintSaved', '已儲存連線設定；切到 Wolf MFD 或合約與收入 tab 時自動輪詢。');
   }
   var connectBtn = document.getElementById('wolf-mfd-connect');
   if (connectBtn) connectBtn.addEventListener('click', function () {
     var apiBase = apiInput ? apiInput.value.trim() : '';
     var token = tokenInput ? tokenInput.value.trim() : '';
-    if (!apiBase || !token) { setConnectHint('請填 API 位址與 token（在 Wolf MFD 網站分頁複製）。'); return; }
+    if (!apiBase || !token) { setConnectHint('mfd.hintFill', '請填 API 位址與 token（在 Wolf MFD 網站分頁複製）。'); return; }
     try {
       window.WolfScBridge.configure({ apiBase: apiBase, token: token });
-      if (tokenInput) { tokenInput.value = ''; tokenInput.placeholder = 'Token（已儲存於本分頁）'; }
-      setConnectHint('連線設定已儲存（sessionStorage），正在連線…');
-    } catch (e) { setConnectHint('連線設定失敗：' + (e && e.message ? e.message : '未知錯誤')); }
+      tokenSaved = true;
+      if (tokenInput) tokenInput.value = '';
+      renderTokenPlaceholder();
+      setConnectHint('mfd.hintSavedConnecting', '連線設定已儲存（sessionStorage），正在連線…');
+    } catch (e) {
+      setConnectHint('mfd.hintSaveFailed', '連線設定失敗：{msg}',
+        { msg: (e && e.message) ? e.message : L('mfd.unknownError', '未知錯誤') });
+    }
   });
   var disconnectBtn = document.getElementById('wolf-mfd-disconnect');
   if (disconnectBtn) disconnectBtn.addEventListener('click', function () {
     window.WolfScBridge.clear();
     setConnectExpanded(true);
-    if (tokenInput) { tokenInput.value = ''; tokenInput.placeholder = 'Token'; }
-    setConnectHint('已中斷並清除本分頁的 token。');
+    tokenSaved = false;
+    if (tokenInput) tokenInput.value = '';
+    renderTokenPlaceholder();
+    setConnectHint('mfd.hintDisconnected', '已中斷並清除本分頁的 token。');
   });
 
   // Tab 切換：Wolf MFD / 合約與收入 tab 可見才輪詢；切走停 timer（不重複初始化、summary push 保留）。
@@ -836,6 +936,25 @@
     });
   });
 
+  window.addEventListener('wolfsc:lang-changed', function () {
+    applyConnectCollapse();
+    renderStatus();
+    renderConnectHint();
+    renderTokenPlaceholder();
+    renderStats(true);
+    blackboxListSig = '';
+    renderBlackboxList();
+    if (selectedBlackboxId !== null && blackboxRecordCache[selectedBlackboxId]) {
+      drawBlackbox(blackboxRecordCache[selectedBlackboxId]);
+    } else if (blackboxTitleState) {
+      var title = document.getElementById('wolf-mfd-blackbox-detail-title');
+      if (title) {
+        title.textContent = blackboxTitleState.kind === 'loading'
+          ? L('mfd.loadingRecord', '載入黑盒子紀錄中…')
+          : L('mfd.recordLoadFailed', '黑盒子紀錄載入失敗。');
+      }
+    }
+  });
   window.addEventListener('wolfsc:contract-names', function (e) {
     var list = (e && Array.isArray(e.detail)) ? e.detail : [];
     var sig = JSON.stringify(list);
@@ -864,7 +983,7 @@
     clearTimeout(timer);
     timer = null;
     retryMs = 15000;
-    setOffline('Wolf MFD 未連線（橋接已關閉）');
+    setOffline('mfd.statusBridgeClosed', 'Wolf MFD 未連線（橋接已關閉）');
   });
 
   poll();

@@ -6,6 +6,7 @@ import {
   buildWolfMfdContractNames,
   buildWolfMfdSummaryPayload
 } from "./dashboard-rewards.js";
+import { t, getLang, translateCoreToken } from "./i18n.js";
 
 export function createDashboardRenderer(ctx) {
   const {
@@ -23,30 +24,30 @@ export function createDashboardRenderer(ctx) {
     const { data: DATA, contractRewardsCatalog } = getState();
     const m = DATA.meta;
     const ver = formatDisplayVersion(m, contractRewardsCatalog);
-    $("meta-version").textContent = ver.text;
-    $("meta-version").title = ver.title;
-    $("meta-char").textContent = m.character ? `角色：${m.character}` : "角色：--";
+    $("meta-version").textContent = translateCoreToken(ver.text);
+    $("meta-version").title = translateCoreToken(ver.title);
+    $("meta-char").textContent = t("meta.character", { name: m.character || "--" });
     $("meta-sync").textContent = m.totalFiles > 0
-      ? `上次同步：${formatIsoToLocal(m.lastSyncUtc)} · 共 ${m.totalFiles} 份 log（略過 ${m.skippedFiles} 份舊備份、解析 ${m.newlyParsedFiles} 份）· 本機 IndexedDB`
-      : "所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路";
+      ? t("meta.syncInfo", { time: formatIsoToLocal(m.lastSyncUtc), total: m.totalFiles, skipped: m.skippedFiles, parsed: m.newlyParsedFiles })
+      : t("meta.localOnly");
 
     const bpFound = DATA.blueprints.foundCount;
     const bpTotal = DATA.blueprints.totalCount;
     const pct = bpTotal > 0 ? ((bpFound / bpTotal) * 100).toFixed(1) : "0.0";
     $("kpi-bp-found").textContent = bpFound;
     $("kpi-bp-total").textContent = bpTotal;
-    $("kpi-bp-pct").textContent = `${pct}% 完成度`;
+    $("kpi-bp-pct").textContent = t("kpi.bpPct", { pct });
     $("tab-badge-bp").textContent = `${bpFound}/${bpTotal}`;
     $("bp-progress-fill").style.width = `${pct}%`;
 
     const catMeta = m.catalog || {};
-    $("bp-catalog-info").textContent = `目錄來源：${catMeta.sourceName || "尚未載入"} · 快取版本：${catMeta.versionKey || "--"} · 更新時間：${formatIsoToLocal(catMeta.fetchedUtc)}`;
+    $("bp-catalog-info").textContent = t("bp.catalogInfo", { source: translateCoreToken(catMeta.sourceName || "尚未載入"), version: catMeta.versionKey || "--", time: formatIsoToLocal(catMeta.fetchedUtc) });
 
     const pt = DATA.playtime;
     $("kpi-play-hours").textContent = pt.totalHours;
-    $("kpi-play-sessions").textContent = `共 ${pt.sessionCount} 場次`;
+    $("kpi-play-sessions").textContent = t("kpi.sessions", { count: pt.sessionCount });
     $("kpi-play-avg").textContent = Math.round(pt.avgMinutes);
-    $("kpi-play-longest").textContent = `最長 ${formatDuration(pt.longestMinutes)}`;
+    $("kpi-play-longest").textContent = t("kpi.longest", { duration: formatDuration(pt.longestMinutes) });
 
     if (DATA.contracts) {
       $("tab-badge-contracts").textContent = DATA.contracts.completedCount;
@@ -57,8 +58,8 @@ export function createDashboardRenderer(ctx) {
     const st = getState();
     const bpCats = Array.from(new Set(st.data.blueprints.list.map((b) => b.category || "未分類"))).sort();
     const bpSel = $("bp-category-select");
-    bpSel.innerHTML = `<option value="all">全部分類 (${bpCats.length})</option>` +
-      bpCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+    bpSel.innerHTML = `<option value="all">${escapeHtml(t("filter.allCategoriesCount", { count: bpCats.length }))}</option>` +
+      bpCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(translateCoreToken(c))}</option>`).join("");
     bpSel.value = bpCats.includes(st.ui.bpCategoryFilter) ? st.ui.bpCategoryFilter : "all";
     st.ui.bpCategoryFilter = bpSel.value;
   }
@@ -82,16 +83,16 @@ export function createDashboardRenderer(ctx) {
     const tbody = $("bp-tbody");
 
     if (slice.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:28px;">沒有符合條件的藍圖</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:28px;">${escapeHtml(t("bp.empty"))}</td></tr>`;
     } else {
       tbody.innerHTML = slice.map((b) => {
-        let badge = `<span class="pill pill-muted">未取得</span>`;
-        if (b.foundSource === "log") badge = `<span class="pill pill-green">✓ Log 取得</span>`;
-        else if (b.foundSource === "manual") badge = `<span class="pill pill-amber">✓ 手動補記</span>`;
-        else if (b.found) badge = `<span class="pill pill-green">✓ 已取得</span>`;
+        let badge = `<span class="pill pill-muted">${escapeHtml(t("filter.missing"))}</span>`;
+        if (b.foundSource === "log") badge = `<span class="pill pill-green">${escapeHtml(t("bp.badgeLog"))}</span>`;
+        else if (b.foundSource === "manual") badge = `<span class="pill pill-amber">${escapeHtml(t("bp.badgeManual"))}</span>`;
+        else if (b.found) badge = `<span class="pill pill-green">${escapeHtml(t("bp.badgeFound"))}</span>`;
 
         const cstoneBtn = b.outputUuid
-          ? `<a class="cstone-link" href="https://finder.cstone.space/Search/${encodeURIComponent(b.outputUuid)}" target="_blank" rel="noopener noreferrer" title="在 Cornerstone Item Finder 開啟">cstone ↗</a>`
+          ? `<a class="cstone-link" href="https://finder.cstone.space/Search/${encodeURIComponent(b.outputUuid)}" target="_blank" rel="noopener noreferrer" title="${escapeHtml(t("bp.cstoneTitle"))}">cstone ↗</a>`
           : "";
         const dropSrc = b.droppedByContract
           ? `<span class="pill pill-indigo" title="${escapeHtml(b.droppedByContract)}">${escapeHtml(b.droppedByContract)}</span>`
@@ -103,7 +104,7 @@ export function createDashboardRenderer(ctx) {
             <div class="name-row"><strong>${escapeHtml(b.name)}</strong>${cstoneBtn}</div>
             ${b.subCategory ? `<span class="sub-code">${escapeHtml(b.subCategory)}</span>` : ""}
           </td>
-          <td>${escapeHtml(b.category || "未分類")}</td>
+          <td>${escapeHtml(translateCoreToken(b.category || "未分類"))}</td>
           <td>${badge}</td>
           <td>${dropSrc}</td>
           <td class="mono">${b.foundAtUtc ? formatIsoToLocal(b.foundAtUtc) : "--"}</td>
@@ -123,16 +124,16 @@ export function createDashboardRenderer(ctx) {
 
     const footer = $("bp-footer");
     if (filtered.length > slice.length) {
-      footer.innerHTML = `<span>顯示 ${slice.length} / ${filtered.length} 筆</span><button id="bp-more" class="btn btn-secondary btn-sm">載入更多</button>`;
+      footer.innerHTML = `<span>${escapeHtml(t("common.showing", { shown: slice.length, total: filtered.length }))}</span><button id="bp-more" class="btn btn-secondary btn-sm">${escapeHtml(t("common.loadMore"))}</button>`;
       $("bp-more").addEventListener("click", () => { st.ui.bpVisibleLimit += 200; renderBlueprints(); });
     } else {
-      footer.innerHTML = `<span>共 ${filtered.length} 筆結果</span>`;
+      footer.innerHTML = `<span>${escapeHtml(t("bp.results", { count: filtered.length }))}</span>`;
     }
   }
 
   function renderPlaytime() {
     const pt = getState().data.playtime;
-    const days = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
+    const days = [0, 1, 2, 3, 4, 5, 6].map((d) => t(`weekday.${d}`));
     const hm = pt.heatmap || [];
     let maxVal = 0;
     for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) if ((hm[d]?.[h] || 0) > maxVal) maxVal = hm[d][h];
@@ -148,7 +149,7 @@ export function createDashboardRenderer(ctx) {
           const r = val / maxVal;
           lvl = r > 0.75 ? "l4" : r > 0.5 ? "l3" : r > 0.25 ? "l2" : "l1";
         }
-        html += `<div class="hm-cell ${lvl}" title="${days[d]} ${String(h).padStart(2, "0")}:00–${String(h).padStart(2, "0")}:59 · 累積 ${Math.round(val)} 分鐘"></div>`;
+        html += `<div class="hm-cell ${lvl}" title="${escapeHtml(t("play.heatmapCell", { day: days[d], hour: String(h).padStart(2, "0"), minutes: Math.round(val) }))}"></div>`;
       }
     }
     $("heatmap-container").innerHTML = html + `</div>`;
@@ -156,30 +157,30 @@ export function createDashboardRenderer(ctx) {
     const wk = pt.weekly || [];
     const maxWk = Math.max(1, ...wk.map((w) => w.minutes || 0));
     $("weekly-chart").innerHTML = wk.length === 0
-      ? `<div class="meta-sub">尚無遊玩紀錄</div>`
+      ? `<div class="meta-sub">${escapeHtml(t("play.noSessions"))}</div>`
       : wk.map((w) => {
           const pct = Math.max(2, Math.round((w.minutes / maxWk) * 100));
           const hrs = (w.minutes / 60).toFixed(1);
-          return `<div class="wk-row" title="${w.weekStart} 該週共 ${w.sessions} 場次、${hrs} 小時">
+          return `<div class="wk-row" title="${escapeHtml(t("play.weeklyCell", { week: w.weekStart, sessions: w.sessions, hours: hrs }))}">
             <span class="wk-label">${escapeHtml(w.label)}</span>
             <div class="wk-track"><div class="wk-bar" style="width:${pct}%"></div></div>
-            <span class="wk-val">${hrs} 小時</span>
+            <span class="wk-val">${escapeHtml(t("play.weeklyHours", { hours: hrs }))}</span>
           </div>`;
         }).join("");
 
     const sess = pt.sessions || [];
     $("sessions-tbody").innerHTML = sess.length === 0
-      ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">尚無遊玩紀錄</td></tr>`
+      ? `<tr><td colspan="6" style="text-align:center;color:var(--text-muted);padding:24px;">${escapeHtml(t("play.noSessions"))}</td></tr>`
       : sess.map((s) => {
-          const locs = (s.locations || []).slice(0, 4).join(", ") + ((s.locations || []).length > 4 ? " ..." : "");
-          const mergeBadge = s.segmentCount > 1 ? ` <span class="pill pill-muted" style="font-size:10px;padding:1px 6px;">合併 ${s.segmentCount} 段</span>` : "";
+          const locs = (s.locations || []).slice(0, 4).map((loc) => translateCoreToken(loc)).join(", ") + ((s.locations || []).length > 4 ? " ..." : "");
+          const mergeBadge = s.segmentCount > 1 ? ` <span class="pill pill-muted" style="font-size:10px;padding:1px 6px;">${escapeHtml(t("sessions.merged", { count: s.segmentCount }))}</span>` : "";
           return `<tr>
             <td class="mono">${escapeHtml(s.startLocal)}</td>
             <td class="mono">${escapeHtml(s.endLocal)}</td>
             <td><strong>${formatDuration(s.durationMinutes)}</strong>${mergeBadge}</td>
             <td class="mono">${escapeHtml(s.branch || "--")}</td>
             <td class="meta-sub" style="margin:0;">${escapeHtml(locs || "--")}</td>
-            <td class="mono" style="color:var(--text-muted);">${escapeHtml(s.fileName)}</td>
+            <td class="mono" style="color:var(--text-muted);">${escapeHtml(translateCoreToken(s.fileName))}</td>
           </tr>`;
         }).join("");
   }
@@ -215,10 +216,10 @@ export function createDashboardRenderer(ctx) {
     const hourly = totalHours > 0 ? Math.round(totalEstAuec / totalHours) : 0;
     $("kpi-ct-auec").textContent = totalEstAuec.toLocaleString("en-US");
     $("kpi-ct-hourly").textContent = hourly.toLocaleString("en-US");
-    const locTag = locIndex && locIndex.mappedContracts > 0 ? ` · 語言包 ${locIndex.lang}` : "";
+    const locTag = locIndex && locIndex.mappedContracts > 0 ? t("ct.locTag", { lang: locIndex.lang }) : "";
     $("kpi-ct-matched").textContent = ct.completedCount > 0
-      ? `已比對 ${matchedCompleted} / ${ct.completedCount} 筆完成合約 · scmdb.net${locTag}`
-      : `來源 scmdb.net${locTag}`;
+      ? t("ct.matched", { matched: matchedCompleted, total: ct.completedCount, loc: locTag })
+      : t("ct.source", { loc: locTag });
 
     const q = st.ui.globalSearch.trim().toLowerCase();
     const topList = (ct.topContracts || []).filter((c) => {
@@ -228,22 +229,22 @@ export function createDashboardRenderer(ctx) {
     }).slice(0, 40);
     const tbody = $("contracts-top-tbody");
     tbody.innerHTML = topList.length === 0
-      ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px;">尚無合約統計紀錄</td></tr>`
+      ? `<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:20px;">${escapeHtml(t("ct.empty"))}</td></tr>`
       : topList.map((c) => {
-          const bpBadge = c.bpDrops > 0 ? `<span class="pill pill-green">★ ${c.bpDrops} 張</span>` : `<span class="meta-sub" style="margin:0;">--</span>`;
+          const bpBadge = c.bpDrops > 0 ? `<span class="pill pill-green">${escapeHtml(t("ct.bpDropCount", { count: c.bpDrops }))}</span>` : `<span class="meta-sub" style="margin:0;">--</span>`;
           const rw = getReward(c.title, c.enTitle);
           const subtotal = rw.matched && c.completed > 0 ? rw.unit * c.completed : 0;
           const hint = rw.isCustom
-            ? `<span class="meta-sub amber" style="margin:0;">自訂（清除還原）</span>`
+            ? `<span class="meta-sub amber" style="margin:0;">${escapeHtml(t("ct.customHint"))}</span>`
             : (rw.isRange
-                ? `<span class="meta-sub" style="margin:0;">區間 ${rw.min.toLocaleString("en-US")}–${rw.max.toLocaleString("en-US")}</span>`
-                : (rw.matched ? `<span class="meta-sub" style="margin:0;">scmdb 精準值</span>` : `<span class="meta-sub" style="margin:0;">未匹配（可自訂）</span>`));
+                ? `<span class="meta-sub" style="margin:0;">${escapeHtml(t("ct.rangeHint", { min: rw.min.toLocaleString("en-US"), max: rw.max.toLocaleString("en-US") }))}</span>`
+                : (rw.matched ? `<span class="meta-sub" style="margin:0;">${escapeHtml(t("ct.exactHint"))}</span>` : `<span class="meta-sub" style="margin:0;">${escapeHtml(t("ct.unmatchedHint"))}</span>`));
           const valAttr = rw.isCustom ? String(rw.unit) : "";
-          const phAttr = rw.avg > 0 ? String(rw.avg) : "輸入 aUEC";
+          const phAttr = rw.avg > 0 ? String(rw.avg) : t("ct.rewardPlaceholder");
           // 排行榜顯示原始（英文 canonical）合約名，翻譯名只在 hover tooltip 顯示。
           const originalTitle = rw.enTitle || c.title;
           const translatedTitle = rw.enTitle && c.title.toLowerCase() !== rw.enTitle.toLowerCase() ? c.title : "";
-          const titleAttr = translatedTitle ? ` title="${escapeHtml(translatedTitle)}"` : "";
+          const titleAttr = translatedTitle && getLang() !== "en" ? ` title="${escapeHtml(translatedTitle)}"` : "";
           return `<tr>
             <td${titleAttr}><strong>${escapeHtml(originalTitle)}</strong></td>
             <td class="mono">${c.accepted}</td>
@@ -252,7 +253,7 @@ export function createDashboardRenderer(ctx) {
             <td>${bpBadge}</td>
             <td style="text-align:right;">
               <div class="ct-reward-wrap">
-                <input type="number" min="0" step="500" class="ct-reward-input ${rw.isCustom ? "is-custom" : ""}" data-ct-key="${escapeHtml(rw.key)}" value="${valAttr}" placeholder="${phAttr}" title="留空使用 scmdb.net 預設平均值，輸入數字可覆寫此合約單次獎金" />
+                <input type="number" min="0" step="500" class="ct-reward-input ${rw.isCustom ? "is-custom" : ""}" data-ct-key="${escapeHtml(rw.key)}" value="${valAttr}" placeholder="${escapeHtml(phAttr)}" title="${escapeHtml(t("ct.rewardTitle"))}" />
                 ${hint}
               </div>
             </td>
@@ -283,37 +284,38 @@ export function createDashboardRenderer(ctx) {
     });
     const slice = hist.slice(0, st.ui.contractsVisibleLimit);
     $("contracts-hist-tbody").innerHTML = slice.length === 0
-      ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">沒有符合條件的合約紀錄</td></tr>`
+      ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">${escapeHtml(t("history.empty"))}</td></tr>`
       : slice.map((c) => {
           let badge = `<span class="pill pill-muted">${escapeHtml(c.action)}</span>`;
-          if (c.action === "Complete") badge = `<span class="pill pill-green">✓ 完成</span>`;
-          else if (c.action === "Accepted") badge = `<span class="pill pill-indigo">接取</span>`;
+          if (c.action === "Complete") badge = `<span class="pill pill-green">${escapeHtml(t("history.badgeComplete"))}</span>`;
+          else if (c.action === "Accepted") badge = `<span class="pill pill-indigo">${escapeHtml(t("history.badgeAccepted"))}</span>`;
           else badge = `<span class="pill pill-amber">${escapeHtml(c.action)}</span>`;
           const en = c.enTitle || (locIndex ? locIndex.resolveContractTitle(c.title).enTitle : "");
-          const enSub = en && en.toLowerCase() !== c.title.toLowerCase()
+          const displayTitle = getLang() === "en" && en ? en : c.title;
+          const enSub = getLang() !== "en" && en && en.toLowerCase() !== c.title.toLowerCase()
             ? ` <span class="meta-sub">(${escapeHtml(en)})</span>`
             : "";
           return `<tr>
             <td class="mono">${formatIsoToLocal(c.timestampUtc)}</td>
             <td>${badge}</td>
-            <td>${escapeHtml(c.title)}${enSub}</td>
+            <td>${escapeHtml(displayTitle)}${enSub}</td>
             <td class="mono" style="color:var(--text-muted);">${escapeHtml(c.sourceFile)}</td>
           </tr>`;
         }).join("");
 
     const footer = $("contracts-footer");
     if (hist.length > slice.length) {
-      footer.innerHTML = `<span>顯示 ${slice.length} / ${hist.length} 筆</span><button id="ct-more" class="btn btn-secondary btn-sm">載入更多</button>`;
+      footer.innerHTML = `<span>${escapeHtml(t("common.showing", { shown: slice.length, total: hist.length }))}</span><button id="ct-more" class="btn btn-secondary btn-sm">${escapeHtml(t("common.loadMore"))}</button>`;
       $("ct-more").addEventListener("click", () => { st.ui.contractsVisibleLimit += 100; renderContracts(); });
     } else {
-      footer.innerHTML = `<span>共 ${hist.length} 筆合約事件</span>`;
+      footer.innerHTML = `<span>${escapeHtml(t("history.events", { count: hist.length }))}</span>`;
     }
   }
 
   function renderStatBars(containerId, rows, colorClass = "") {
     const el = $(containerId);
     if (!rows || rows.length === 0) {
-      el.innerHTML = `<div class="meta-sub">尚無紀錄</div>`;
+      el.innerHTML = `<div class="meta-sub">${escapeHtml(t("common.noRecords"))}</div>`;
       return;
     }
     const maxV = Math.max(1, ...rows.map((r) => r.value));
@@ -331,7 +333,7 @@ export function createDashboardRenderer(ctx) {
   function renderCareer() {
     const cr = getState().data.career || {};
 
-    const ships = (cr.ships || []).slice(0, 12).map((s) => ({ label: s.name, value: s.count, display: `${s.count} 次` }));
+    const ships = (cr.ships || []).slice(0, 12).map((s) => ({ label: s.name, value: s.count, display: t("common.times", { count: s.count }) }));
     renderStatBars("career-ships", ships);
 
     const sys = cr.systems || { Stanton: 0, Pyro: 0, Nyx: 0 };
@@ -346,24 +348,24 @@ export function createDashboardRenderer(ctx) {
     renderStatBars("career-systems", sysRows);
 
     const stab = cr.stability || { rawSessions: 0, cleanExits: 0, crashes: 0, crashRate: 0, error30k: 0, regions: [] };
-    $("career-stability-sub").textContent = `共 ${stab.rawSessions} 次啟動 · 正常退出 ${stab.cleanExits} 次 · 異常/閃退 ${stab.crashes} 次（${stab.crashRate}%）· 30k 斷線 ${stab.error30k} 次`;
-    const regRows = (stab.regions || []).map((r) => ({ label: r.region, value: r.count, display: `${r.count} 次` }));
+    $("career-stability-sub").textContent = t("career.stabilitySub", { raw: stab.rawSessions, clean: stab.cleanExits, crashes: stab.crashes, rate: stab.crashRate, error30k: stab.error30k });
+    const regRows = (stab.regions || []).map((r) => ({ label: translateCoreToken(r.region), value: r.count, display: t("common.times", { count: r.count }) }));
     renderStatBars("career-stability", regRows);
 
     const inj = cr.injuries || { total: 0, tiers: { 1: 0, 2: 0, 3: 0 }, parts: [] };
-    $("career-injury-sub").textContent = `累計受傷 ${inj.total} 次`;
+    $("career-injury-sub").textContent = t("career.injurySub", { total: inj.total });
     $("career-injury-tiers").innerHTML = `
-      <span class="pill pill-amber">Tier 1 重傷：${inj.tiers[1] || 0}</span>
-      <span class="pill pill-indigo">Tier 2 中傷：${inj.tiers[2] || 0}</span>
-      <span class="pill pill-muted">Tier 3 輕傷：${inj.tiers[3] || 0}</span>
+      <span class="pill pill-amber">${escapeHtml(t("career.tier1", { count: inj.tiers[1] || 0 }))}</span>
+      <span class="pill pill-indigo">${escapeHtml(t("career.tier2", { count: inj.tiers[2] || 0 }))}</span>
+      <span class="pill pill-muted">${escapeHtml(t("career.tier3", { count: inj.tiers[3] || 0 }))}</span>
     `;
-    const partRows = (inj.parts || []).slice(0, 8).map((p) => ({ label: p.part, value: p.count, display: `${p.count} 次`, color: "red" }));
+    const partRows = (inj.parts || []).slice(0, 8).map((p) => ({ label: p.part, value: p.count, display: t("common.times", { count: p.count }), color: "red" }));
     renderStatBars("career-injury-parts", partRows);
 
     const crimes = cr.crimes || { total: 0, recent: [] };
-    $("career-crime-sub").textContent = `累計犯罪 / 罰單事件：${crimes.total} 筆`;
+    $("career-crime-sub").textContent = t("career.crimeSub", { total: crimes.total });
     $("career-crimes").innerHTML = crimes.recent.length === 0
-      ? `<div class="meta-sub">尚無犯罪或罰單紀錄（良好公民！）</div>`
+      ? `<div class="meta-sub">${escapeHtml(t("career.crimeEmpty"))}</div>`
       : crimes.recent.map((c) =>
           `<div class="crime-item"><span>${escapeHtml(c.message)}</span><span class="mono" style="color:var(--text-muted);">${formatIsoToLocal(c.timestampUtc)}</span></div>`
         ).join("");

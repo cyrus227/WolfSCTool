@@ -23,54 +23,52 @@
               <img class="brand-avatar" src="./assets/brand-logo.png" alt="WolfSCTool" width="30" height="30" />
               <span class="brand-name">WolfSCTool</span>
             </h1>
-            <span id="meta-version" class="pill pill-indigo">尚未載入 Log</span>
+            <span id="meta-version" class="pill pill-indigo" data-i18n="version.notLoaded">尚未載入 Log</span>
             <span id="meta-char" class="pill pill-muted">--</span>
-            <span id="watch-badge" class="pill pill-muted">未連線資料夾</span>
+            <span id="watch-badge" class="pill pill-muted" data-i18n="badge.notConnected">未連線資料夾</span>
           </div>
-          <div id="meta-sync" class="meta-sub">所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路</div>
+          <div id="meta-sync" class="meta-sub" data-i18n="meta.localOnly">所有資料僅儲存於本機瀏覽器 IndexedDB，不會上傳至網路</div>
         </div>
-        <nav class="site-nav" aria-label="主要功能切換">
-          <button id="btn-site-update" type="button" class="btn btn-sm btn-update-ready hidden" aria-label="有新版本，點擊重新載入"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 3l1.7 5.3L18 10l-5.3 1.7L11 17l-1.7-5.3L4 10l5.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span class="btn-label">有新版本，點擊重新載入</span></button>
+        <nav class="site-nav" aria-label="主要功能切換" data-i18n-aria-label="nav.aria">
+          <button id="btn-site-update" type="button" class="btn btn-sm btn-update-ready hidden" aria-label="有新版本，點擊重新載入" data-i18n-aria-label="update.available"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11 3l1.7 5.3L18 10l-5.3 1.7L11 17l-1.7-5.3L4 10l5.3-1.7z"/><path d="M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg><span class="btn-label" data-i18n="update.available">有新版本，點擊重新載入</span></button>
           <div class="search-wrap nav-search-wrap">
-            <input id="global-search" type="search" placeholder="搜尋藍圖、合約..." autocomplete="off" />
+            <input id="global-search" type="search" placeholder="搜尋藍圖、合約..." data-i18n-placeholder="search.placeholder" autocomplete="off" />
           </div>
-          <button id="btn-lang-toggle" type="button" class="btn btn-ghost btn-sm" title="English translation coming in M2" aria-label="English translation coming in M2">EN</button>
+          <button id="btn-lang-toggle" type="button" class="btn btn-ghost btn-sm" title="Switch to English" aria-label="Switch to English">EN</button>
           <div class="site-nav-group">
-            <a href="./index.html" class="site-nav-btn active" aria-current="page"><span class="nav-label-full">Log 儀表板</span><span class="nav-label-short">Log</span></a>
-            <a href="./loadout.html" class="site-nav-btn"><span class="nav-label-full">艦船配裝器</span><span class="nav-label-short">配裝</span></a>
+            <a href="./index.html" class="site-nav-btn active" aria-current="page"><span class="nav-label-full" data-i18n="nav.dashboard">Log 儀表板</span><span class="nav-label-short" data-i18n="nav.dashboardShort">Log</span></a>
+            <a href="./loadout.html" class="site-nav-btn"><span class="nav-label-full" data-i18n="nav.loadout">艦船配裝器</span><span class="nav-label-short" data-i18n="nav.loadoutShort">配裝</span></a>
           </div>
         </nav>
       </div>
     </header>
 
     <div class="topbar-actions topbar-subbar">
-      <button id="btn-connect" class="btn btn-primary" title="選擇 D:\RSI\Game\StarCitizen\LIVE 資料夾">
-        選擇 LIVE 資料夾
+      <button id="btn-connect" class="btn btn-primary" title="選擇 D:\RSI\Game\StarCitizen\LIVE 資料夾" data-i18n-title="connect.title">
+<span data-i18n="btn.selectLive">選擇 LIVE 資料夾</span>
       </button>
       <input id="dir-fallback-input" type="file" webkitdirectory directory multiple class="hidden" />
-      <button id="btn-sync" class="btn btn-secondary hidden" title="增量掃描新 log 與即時 Game.log">
-        <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4h-4"/></svg><span>立即更新</span>
+      <button id="btn-sync" class="btn btn-secondary hidden" title="增量掃描新 log 與即時 Game.log" data-i18n-title="btn.syncTitle">
+        <svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 3v4h-4"/></svg><span data-i18n="btn.sync">立即更新</span>
       </button>
-      <button id="btn-full-rescan" class="btn btn-secondary btn-sm hidden" title="清除本機解析快取並重新解析所有 log">
-        完整重掃 Log
-      </button>
-      <label id="auto-watch-wrap" class="toggle-label hidden" title="每 5 分鐘自動檢查 Game.log 與 logbackups 是否有更新">
+      <button id="btn-full-rescan" class="btn btn-secondary btn-sm hidden" title="清除本機解析快取並重新解析所有 log" data-i18n-title="btn.fullRescanTitle" data-i18n="btn.fullRescan">完整重掃 Log</button>
+      <label id="auto-watch-wrap" class="toggle-label hidden" title="每 5 分鐘自動檢查 Game.log 與 logbackups 是否有更新" data-i18n-title="watch.autoTitle">
         <input id="toggle-auto-watch" type="checkbox" checked />
-        <span>自動監控 (5m)</span>
+        <span data-i18n="watch.auto">自動監控 (5m)</span>
       </label>
-      <button id="btn-export-backup" class="btn btn-secondary btn-sm" title="匯出全站個人設定備份（Log 儀表板、Wolf MFD 分類/排除、艦船配裝器規則／配裝／購物車）">匯出備份</button>
-      <button id="btn-import-backup" class="btn btn-secondary btn-sm" title="匯入全站設定備份 JSON（向下相容舊版備份）">匯入備份</button>
+      <button id="btn-export-backup" class="btn btn-secondary btn-sm" title="匯出全站個人設定備份（Log 儀表板、Wolf MFD 分類/排除、艦船配裝器規則／配裝／購物車）" data-i18n-title="backup.exportTitle" data-i18n="backup.export">匯出備份</button>
+      <button id="btn-import-backup" class="btn btn-secondary btn-sm" title="匯入全站設定備份 JSON（向下相容舊版備份）" data-i18n-title="backup.importTitle" data-i18n="backup.import">匯入備份</button>
       <input id="file-import-backup" type="file" accept=".json" class="hidden" />
     </div>
 
     <!-- Onboarding Banner (shown when no logs loaded yet or handle needs reconnect) -->
     <div id="connect-banner" class="connect-banner hidden">
       <div class="connect-banner-text">
-        <strong id="connect-banner-title">尚未連線 Star Citizen LIVE 資料夾</strong>
+        <strong id="connect-banner-title" data-i18n="banner.notConnectedTitle">尚未連線 Star Citizen LIVE 資料夾</strong>
         <p id="connect-banner-desc">請點擊右側按鈕選擇你的 <code>StarCitizen\LIVE</code> 資料夾（包含 <code>Game.log</code> 與 <code>logbackups</code>）。檔案只會在本機瀏覽器解析並快取於 IndexedDB，完全不會上傳。</p>
       </div>
       <div class="connect-banner-actions">
-        <button id="btn-banner-action" class="btn btn-primary">選擇 LIVE 資料夾</button>
+        <button id="btn-banner-action" class="btn btn-primary" data-i18n="btn.selectLive">選擇 LIVE 資料夾</button>
       </div>
     </div>
 
@@ -80,27 +78,27 @@
     <!-- Summary KPI Strip -->
     <section class="kpi-grid kpi-grid-3">
       <div class="card kpi-card">
-        <div class="kpi-label">已取得藍圖</div>
+        <div class="kpi-label" data-i18n="kpi.bpFound">已取得藍圖</div>
         <div class="kpi-value"><span id="kpi-bp-found">0</span> <span class="kpi-unit">/ <span id="kpi-bp-total">0</span></span></div>
         <div class="kpi-sub" id="kpi-bp-pct">0% 完成度</div>
       </div>
       <div class="card kpi-card">
-        <div class="kpi-label">總遊玩時數</div>
-        <div class="kpi-value"><span id="kpi-play-hours">0</span> <span class="kpi-unit">小時</span></div>
+        <div class="kpi-label" data-i18n="kpi.playHours">總遊玩時數</div>
+        <div class="kpi-value"><span id="kpi-play-hours">0</span> <span class="kpi-unit" data-i18n="unit.hours">小時</span></div>
         <div class="kpi-sub" id="kpi-play-sessions">共 0 場次</div>
       </div>
       <div class="card kpi-card">
-        <div class="kpi-label">平均 / 最長單次</div>
-        <div class="kpi-value"><span id="kpi-play-avg">0</span> <span class="kpi-unit">分鐘</span></div>
+        <div class="kpi-label" data-i18n="kpi.avgLongest">平均 / 最長單次</div>
+        <div class="kpi-value"><span id="kpi-play-avg">0</span> <span class="kpi-unit" data-i18n="unit.minutes">分鐘</span></div>
         <div class="kpi-sub" id="kpi-play-longest">最長 0 分鐘</div>
       </div>
     </section>
 
     <!-- Navigation Tabs -->
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="blueprints">藍圖總覽 <span id="tab-badge-bp" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="contracts">合約與收入 <span id="tab-badge-contracts" class="tab-badge">0</span></button>
-      <button class="tab-btn" data-tab="career">生涯統計</button>
+      <button class="tab-btn active" data-tab="blueprints"><span data-i18n="tab.blueprints">藍圖總覽</span> <span id="tab-badge-bp" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="contracts"><span data-i18n="tab.contracts">合約與收入</span> <span id="tab-badge-contracts" class="tab-badge">0</span></button>
+      <button class="tab-btn" data-tab="career" data-i18n="tab.career">生涯統計</button>
       <button class="tab-btn" data-tab="wolf-mfd">Wolf MFD</button>
     </nav>
 
@@ -115,15 +113,15 @@
         </div>
         <div class="wolf-mfd-connect-actions">
           <button type="button" id="wolf-mfd-connect-toggle" class="btn btn-sm btn-secondary" aria-expanded="true" aria-controls="wolf-mfd-connect-body">摺疊</button>
-          <button type="button" id="wolf-mfd-disconnect" class="btn btn-sm btn-secondary">中斷</button>
+          <button type="button" id="wolf-mfd-disconnect" class="btn btn-sm btn-secondary" data-i18n="mfd.disconnect">中斷</button>
         </div>
       </div>
       <div id="wolf-mfd-connect-body" class="wolf-mfd-connect-body">
-        <p class="note">在 Wolf MFD「網站」分頁開啟橋接，複製 API 位址與 token 貼到下方連線。Token 只存於本分頁 sessionStorage，關閉分頁即消失。</p>
+        <p class="note" data-i18n="mfd.connectNote">在 Wolf MFD「網站」分頁開啟橋接，複製 API 位址與 token 貼到下方連線。Token 只存於本分頁 sessionStorage，關閉分頁即消失。</p>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
-          <input id="wolf-mfd-api" class="text-input" type="url" value="http://127.0.0.1:2943" aria-label="Wolf MFD API 位址" style="min-width:210px;" />
-          <input id="wolf-mfd-token" class="text-input" type="password" placeholder="Token" autocomplete="off" aria-label="Wolf MFD token" style="min-width:180px;" />
-          <button type="button" id="wolf-mfd-connect" class="btn btn-sm btn-primary">連線</button>
+          <input id="wolf-mfd-api" class="text-input" type="url" value="http://127.0.0.1:2943" aria-label="Wolf MFD API 位址" data-i18n-aria-label="mfd.apiAria" style="min-width:210px;" />
+          <input id="wolf-mfd-token" class="text-input" type="password" placeholder="Token" autocomplete="off" aria-label="Wolf MFD token" data-i18n-aria-label="mfd.tokenAria" style="min-width:180px;" />
+          <button type="button" id="wolf-mfd-connect" class="btn btn-sm btn-primary" data-i18n="mfd.connect">連線</button>
         </div>
         <p id="wolf-mfd-connect-hint" class="note"></p>
       </div>
@@ -131,12 +129,12 @@
 
     <!-- Wolf MFD Black Box Replay (detail; MFD shows summary only) -->
     <section id="wolf-mfd-blackbox" class="card" style="margin-top:8px;">
-      <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>黑盒子回放</span></h2>
+      <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span data-i18n="mfd.blackboxTitle">黑盒子回放</span></h2>
       <p id="wolf-mfd-blackbox-hint" class="note">Wolf MFD 未連線，連線後顯示黑盒子事件。</p>
       <div class="table-wrap">
         <table class="data-table" id="wolf-mfd-blackbox-table">
           <thead><tr>
-            <th>時間</th><th>觸發</th><th>標題</th><th>船名</th><th>樣本數</th><th></th>
+            <th data-i18n="th.time">時間</th><th data-i18n="th.trigger">觸發</th><th data-i18n="th.title">標題</th><th data-i18n="th.ship">船名</th><th data-i18n="th.samples">樣本數</th><th></th>
           </tr></thead>
           <tbody id="wolf-mfd-blackbox-body"></tbody>
         </table>
@@ -154,12 +152,12 @@
       <div class="card panel-card">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">藍圖收集進度</h2>
-            <div id="bp-catalog-info" class="meta-sub">目錄來源：載入中...</div>
+            <h2 class="panel-title" data-i18n="bp.panelTitle">藍圖收集進度</h2>
+            <div id="bp-catalog-info" class="meta-sub" data-i18n="bp.catalogLoading">目錄來源：載入中...</div>
           </div>
           <div class="panel-actions">
-            <button id="btn-force-catalogs" class="btn btn-secondary btn-sm">重抓最新目錄</button>
-            <button id="btn-import-bp" class="btn btn-secondary btn-sm">匯入藍圖 JSON</button>
+            <button id="btn-force-catalogs" class="btn btn-secondary btn-sm" data-i18n="btn.forceCatalogs">重抓最新目錄</button>
+            <button id="btn-import-bp" class="btn btn-secondary btn-sm" data-i18n="btn.importBp">匯入藍圖 JSON</button>
             <input id="file-import-bp" type="file" accept=".json" class="hidden" />
           </div>
         </div>
@@ -170,14 +168,14 @@
 
         <div class="filter-bar">
           <div class="filter-pills" id="bp-status-pills">
-            <button class="filter-pill active" data-status="all">全部</button>
-            <button class="filter-pill" data-status="found">已取得</button>
-            <button class="filter-pill" data-status="missing">未取得</button>
-            <button class="filter-pill" data-status="log">Log 偵測</button>
-            <button class="filter-pill" data-status="manual">手動補記</button>
+            <button class="filter-pill active" data-status="all" data-i18n="filter.all">全部</button>
+            <button class="filter-pill" data-status="found" data-i18n="filter.found">已取得</button>
+            <button class="filter-pill" data-status="missing" data-i18n="filter.missing">未取得</button>
+            <button class="filter-pill" data-status="log" data-i18n="filter.log">Log 偵測</button>
+            <button class="filter-pill" data-status="manual" data-i18n="filter.manual">手動補記</button>
           </div>
           <select id="bp-category-select" class="select-input">
-            <option value="all">全部分類</option>
+            <option value="all" data-i18n="filter.allCategories">全部分類</option>
           </select>
         </div>
 
@@ -185,12 +183,12 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width: 60px;">已取得</th>
-                <th>藍圖名稱</th>
-                <th style="width: 140px;">分類</th>
-                <th style="width: 120px;">狀態</th>
-                <th style="width: 220px;">掉落來源合約</th>
-                <th style="width: 160px;">取得 / 標記時間</th>
+                <th style="width: 60px;" data-i18n="th.bpFound">已取得</th>
+                <th data-i18n="th.bpName">藍圖名稱</th>
+                <th style="width: 140px;" data-i18n="th.category">分類</th>
+                <th style="width: 120px;" data-i18n="th.status">狀態</th>
+                <th style="width: 220px;" data-i18n="th.dropSource">掉落來源合約</th>
+                <th style="width: 160px;" data-i18n="th.foundAt">取得 / 標記時間</th>
               </tr>
             </thead>
             <tbody id="bp-tbody"></tbody>
@@ -204,30 +202,30 @@
     <section id="tab-contracts" class="tab-panel">
       <div class="kpi-grid kpi-grid-6" style="margin-bottom:16px;">
         <div class="card kpi-card">
-          <div class="kpi-label">總接取合約</div>
-          <div class="kpi-value"><span id="kpi-ct-accepted">0</span> <span class="kpi-unit">筆</span></div>
+          <div class="kpi-label" data-i18n="ct.accepted">總接取合約</div>
+          <div class="kpi-value"><span id="kpi-ct-accepted">0</span> <span class="kpi-unit" data-i18n="unit.count">筆</span></div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">總完成合約</div>
-          <div class="kpi-value"><span id="kpi-ct-completed">0</span> <span class="kpi-unit">筆</span></div>
+          <div class="kpi-label" data-i18n="ct.completed">總完成合約</div>
+          <div class="kpi-value"><span id="kpi-ct-completed">0</span> <span class="kpi-unit" data-i18n="unit.count">筆</span></div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">失敗 / 放棄</div>
-          <div class="kpi-value"><span id="kpi-ct-failed">0</span> <span class="kpi-unit">筆</span></div>
+          <div class="kpi-label" data-i18n="ct.failed">失敗 / 放棄</div>
+          <div class="kpi-value"><span id="kpi-ct-failed">0</span> <span class="kpi-unit" data-i18n="unit.count">筆</span></div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">合約完成率</div>
+          <div class="kpi-label" data-i18n="ct.rate">合約完成率</div>
           <div class="kpi-value"><span id="kpi-ct-rate">0</span> <span class="kpi-unit">%</span></div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">預估總收入</div>
+          <div class="kpi-label" data-i18n="ct.income">預估總收入</div>
           <div class="kpi-value"><span id="kpi-ct-auec">0</span> <span class="kpi-unit">aUEC</span></div>
-          <div class="kpi-sub" id="kpi-ct-matched">來源 scmdb.net</div>
+          <div class="kpi-sub" id="kpi-ct-matched" data-i18n="ct.sourceStatic">來源 scmdb.net</div>
         </div>
         <div class="card kpi-card">
-          <div class="kpi-label">預估平均時薪</div>
+          <div class="kpi-label" data-i18n="ct.hourly">預估平均時薪</div>
           <div class="kpi-value"><span id="kpi-ct-hourly">0</span> <span class="kpi-unit">aUEC/hr</span></div>
-          <div class="kpi-sub">依總遊玩時數換算</div>
+          <div class="kpi-sub" data-i18n="ct.hourlySub">依總遊玩時數換算</div>
         </div>
       </div>
 
@@ -236,21 +234,21 @@
       <div class="card panel-card">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">最常刷合約排行榜</h2>
-            <div class="meta-sub">依完成與接取次數排序，自動比對 scmdb.net 獎金（同名多階級以平均值估算，可直接微調單次獎金）</div>
+            <h2 class="panel-title" data-i18n="ct.topTitle">最常刷合約排行榜</h2>
+            <div class="meta-sub" data-i18n="ct.topSub">依完成與接取次數排序，自動比對 scmdb.net 獎金（同名多階級以平均值估算，可直接微調單次獎金）</div>
           </div>
         </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>合約名稱</th>
-                <th style="width: 72px;">接取</th>
-                <th style="width: 72px;">完成</th>
-                <th style="width: 72px;">失敗</th>
-                <th style="width: 96px;">藍圖掉落</th>
-                <th style="width: 190px; text-align: right;">單次獎金 (aUEC)</th>
-                <th style="width: 130px; text-align: right;">預估小計</th>
+                <th data-i18n="th.contractName">合約名稱</th>
+                <th style="width: 72px;" data-i18n="th.accepted">接取</th>
+                <th style="width: 72px;" data-i18n="th.completed">完成</th>
+                <th style="width: 72px;" data-i18n="th.failed">失敗</th>
+                <th style="width: 96px;" data-i18n="th.bpDrops">藍圖掉落</th>
+                <th style="width: 190px; text-align: right;" data-i18n="th.unitReward">單次獎金 (aUEC)</th>
+                <th style="width: 130px; text-align: right;" data-i18n="th.subtotal">預估小計</th>
               </tr>
             </thead>
             <tbody id="contracts-top-tbody"></tbody>
@@ -259,10 +257,10 @@
       </div>
 
       <div class="card panel-card is-collapsed" id="contracts-history-card">
-        <div class="panel-header contracts-history-header" id="contracts-history-header" title="點擊標題列摺疊／展開">
+        <div class="panel-header contracts-history-header" id="contracts-history-header" title="點擊標題列摺疊／展開" data-i18n-title="history.headerTitle">
           <div>
-            <h2 class="panel-title">近期合約紀錄</h2>
-            <div class="meta-sub">可使用上方搜尋框依合約名稱篩選</div>
+            <h2 class="panel-title" data-i18n="history.title">近期合約紀錄</h2>
+            <div class="meta-sub" data-i18n="history.sub">可使用上方搜尋框依合約名稱篩選</div>
           </div>
           <button type="button" id="contracts-history-toggle" class="btn btn-sm btn-secondary" aria-expanded="false" aria-controls="contracts-history-body">展開</button>
         </div>
@@ -271,10 +269,10 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width: 160px;">時間</th>
-                <th style="width: 110px;">狀態</th>
-                <th>合約名稱</th>
-                <th style="width: 220px;">來源檔案</th>
+                <th style="width: 160px;" data-i18n="th.time">時間</th>
+                <th style="width: 110px;" data-i18n="th.status">狀態</th>
+                <th data-i18n="th.contractName">合約名稱</th>
+                <th style="width: 220px;" data-i18n="th.sourceFile">來源檔案</th>
               </tr>
             </thead>
             <tbody id="contracts-hist-tbody"></tbody>
@@ -287,43 +285,43 @@
         <div class="contracts-income-col contracts-mfd-col">
       <!-- Wolf MFD Playstyle Measured Rate (detail; MFD shows summary only) -->
       <section id="wolf-mfd-playstyles" class="card panel-card">
-        <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>玩法實測時薪</span></h2>
+        <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span data-i18n="mfd.playstylesTitle">玩法實測時薪</span></h2>
         <div style="display:flex;gap:6px;flex-wrap:wrap;margin:6px 0;">
-          <button type="button" class="btn btn-sm btn-primary wolf-mfd-window-btn" data-window="all" aria-pressed="true">全部</button>
-          <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d30" aria-pressed="false">30 天</button>
-          <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d7" aria-pressed="false">7 天</button>
+          <button type="button" class="btn btn-sm btn-primary wolf-mfd-window-btn" data-window="all" aria-pressed="true" data-i18n="filter.all">全部</button>
+          <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d30" aria-pressed="false" data-i18n="mfd.window30">30 天</button>
+          <button type="button" class="btn btn-sm btn-secondary wolf-mfd-window-btn" data-window="d7" aria-pressed="false" data-i18n="mfd.window7">7 天</button>
         </div>
         <p id="wolf-mfd-playstyles-hint" class="note">Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示玩法時薪。</p>
         <div class="table-wrap">
           <table class="data-table" id="wolf-mfd-playstyles-table">
             <thead><tr>
-              <th>玩法</th><th>完成</th><th>總收入</th><th>估計耗時</th><th>實測時薪</th>
+              <th data-i18n="th.playstyle">玩法</th><th data-i18n="th.completed">完成</th><th data-i18n="th.totalIncome">總收入</th><th data-i18n="th.estDuration">估計耗時</th><th data-i18n="th.measuredRate">實測時薪</th>
             </tr></thead>
             <tbody id="wolf-mfd-playstyles-body"></tbody>
           </table>
         </div>
-        <p class="note">時間窗同時套用到下方合約排行；分類調整與「不計」排除會即時反映到本表。</p>
+        <p class="note" data-i18n="mfd.playstylesNote">時間窗同時套用到下方合約排行；分類調整與「不計」排除會即時反映到本表。</p>
       </section>
 
       <!-- Wolf MFD Contract Measured Rate Ranking (detail; MFD shows summary only) -->
       <section id="wolf-mfd-contracts" class="card panel-card">
-        <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span>合約實測時薪排行</span></h2>
+        <h2 class="panel-title wolf-mfd-title"><svg class="wolf-mfd-mark" viewBox="0 0 34 34" role="img" aria-label="Wolf MFD"><title>Wolf MFD</title><polygon points="8,1 33,1 33,26 26,33 1,33 1,8" fill="rgba(18,30,48,0.9)" stroke="rgba(56,232,255,0.45)"/><text x="17" y="23" text-anchor="middle" font-size="16" font-weight="800" fill="#38e8ff">W</text></svg><span data-i18n="mfd.contractsTitle">合約實測時薪排行</span></h2>
         <p id="wolf-mfd-contracts-hint" class="note">Wolf MFD 未連線，於 Wolf MFD tab 連線後顯示實測排行。</p>
         <div class="table-wrap">
           <table class="data-table" id="wolf-mfd-contracts-table">
             <thead><tr>
-              <th>合約</th><th>分類</th><th>完成</th><th>平均耗時</th><th>標記收入</th>
-              <th>平攤未標記</th><th>總收入</th><th>實測時薪</th><th>不計</th>
+              <th data-i18n="th.contract">合約</th><th data-i18n="th.category">分類</th><th data-i18n="th.completed">完成</th><th data-i18n="th.avgDuration">平均耗時</th><th data-i18n="th.taggedIncome">標記收入</th>
+              <th data-i18n="th.spread">平攤未標記</th><th data-i18n="th.totalIncome">總收入</th><th data-i18n="th.measuredRate">實測時薪</th><th data-i18n="th.exclude">不計</th>
             </tr></thead>
             <tbody id="wolf-mfd-contracts-body"></tbody>
           </table>
         </div>
-        <p class="note">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤；分類可手動調整（皆本機保存）。</p>
+        <p class="note" data-i18n="mfd.contractsNote">全部正收入計入：未標記收入依完成次數比例平攤；勾選「不計」排除該合約並重新平攤；分類可手動調整（皆本機保存）。</p>
       </section>
         </div>
         <div id="wolf-mfd-offline-strip" class="mfd-offline-strip">
-          <span>Wolf MFD 未連線，玩法與合約實測時薪暫不顯示。</span>
-          <button type="button" id="btn-mfd-offline-connect" class="btn btn-ghost btn-sm">前往 Wolf MFD 連線</button>
+          <span data-i18n="mfd.offlineStrip">Wolf MFD 未連線，玩法與合約實測時薪暫不顯示。</span>
+          <button type="button" id="btn-mfd-offline-connect" class="btn btn-ghost btn-sm" data-i18n="mfd.goConnect">前往 Wolf MFD 連線</button>
         </div>
       </div>
     </section>
@@ -335,8 +333,8 @@
         <div class="card panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">最常駕駛飛船 / 載具排行</h2>
-              <div class="meta-sub">依進出駕駛座紀錄統計</div>
+              <h2 class="panel-title" data-i18n="career.shipsTitle">最常駕駛飛船 / 載具排行</h2>
+              <div class="meta-sub" data-i18n="career.shipsSub">依進出駕駛座紀錄統計</div>
             </div>
           </div>
           <div id="career-ships" class="stat-bars"></div>
@@ -345,16 +343,16 @@
         <div class="card panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">星系活躍比例（Stanton / Pyro / Nyx）</h2>
-              <div class="meta-sub">依空域管轄權切換紀錄統計</div>
+              <h2 class="panel-title" data-i18n="career.systemsTitle">星系活躍比例（Stanton / Pyro / Nyx）</h2>
+              <div class="meta-sub" data-i18n="career.systemsSub">依空域管轄權切換紀錄統計</div>
             </div>
           </div>
           <div id="career-systems" class="stat-bars"></div>
           <div class="divider"></div>
           <div class="panel-header" style="margin-bottom:8px;">
             <div>
-              <h2 class="panel-title">伺服器區域與穩定度</h2>
-              <div id="career-stability-sub" class="meta-sub">正常退出 vs 閃退 / 30k</div>
+              <h2 class="panel-title" data-i18n="career.stabilityTitle">伺服器區域與穩定度</h2>
+              <div id="career-stability-sub" class="meta-sub" data-i18n="career.stabilitySubInitial">正常退出 vs 閃退 / 30k</div>
             </div>
           </div>
           <div id="career-stability" class="stat-bars"></div>
@@ -363,8 +361,8 @@
         <div class="card panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">受傷部位與醫療統計</h2>
-              <div id="career-injury-sub" class="meta-sub">Tier 1 / Tier 2 / Tier 3 傷勢分佈</div>
+              <h2 class="panel-title" data-i18n="career.injuryTitle">受傷部位與醫療統計</h2>
+              <div id="career-injury-sub" class="meta-sub" data-i18n="career.injurySubInitial">Tier 1 / Tier 2 / Tier 3 傷勢分佈</div>
             </div>
           </div>
           <div id="career-injury-tiers" class="tier-pills"></div>
@@ -374,8 +372,8 @@
         <div class="card panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">犯罪 / 賞金 / 罰單紀錄</h2>
-              <div id="career-crime-sub" class="meta-sub">累計 CrimeStat 與罰單事件</div>
+              <h2 class="panel-title" data-i18n="career.crimeTitle">犯罪 / 賞金 / 罰單紀錄</h2>
+              <div id="career-crime-sub" class="meta-sub" data-i18n="career.crimeSubInitial">累計 CrimeStat 與罰單事件</div>
             </div>
           </div>
           <div id="career-crimes" class="crime-list"></div>
@@ -387,17 +385,17 @@
         <div class="card panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">每週遊玩時段熱力圖（星期 × 小時）</h2>
-              <div class="meta-sub">依本機時區顯示 · 顏色越亮代表該時段累積遊玩時間越長</div>
+              <h2 class="panel-title" data-i18n="play.heatmapTitle">每週遊玩時段熱力圖（星期 × 小時）</h2>
+              <div class="meta-sub" data-i18n="play.heatmapSub">依本機時區顯示 · 顏色越亮代表該時段累積遊玩時間越長</div>
             </div>
             <div class="heatmap-legend">
-              <span>少</span>
+              <span data-i18n="play.less">少</span>
               <span class="leg-box l0"></span>
               <span class="leg-box l1"></span>
               <span class="leg-box l2"></span>
               <span class="leg-box l3"></span>
               <span class="leg-box l4"></span>
-              <span>多</span>
+              <span data-i18n="play.more">多</span>
             </div>
           </div>
           <div id="heatmap-container" class="heatmap-wrap"></div>
@@ -406,8 +404,8 @@
         <div class="card panel-card">
           <div class="panel-header">
             <div>
-              <h2 class="panel-title">每週總遊玩時數</h2>
-              <div class="meta-sub">以每週一為起點統計（小時）</div>
+              <h2 class="panel-title" data-i18n="play.weeklyTitle">每週總遊玩時數</h2>
+              <div class="meta-sub" data-i18n="play.weeklySub">以每週一為起點統計（小時）</div>
             </div>
           </div>
           <div id="weekly-chart" class="weekly-chart"></div>
@@ -417,20 +415,20 @@
       <div class="card panel-card" style="margin-top: 16px;">
         <div class="panel-header">
           <div>
-            <h2 class="panel-title">單次遊玩紀錄</h2>
-            <div class="meta-sub">已依 @session 去重、自動合併間隔 &lt; 5 分鐘之重開段落，並過濾少於 1 分鐘的極短啟動</div>
+            <h2 class="panel-title" data-i18n="sessions.title">單次遊玩紀錄</h2>
+            <div class="meta-sub" data-i18n="sessions.sub">已依 @session 去重、自動合併間隔 &lt; 5 分鐘之重開段落，並過濾少於 1 分鐘的極短啟動</div>
           </div>
         </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width: 160px;">開始時間</th>
-                <th style="width: 160px;">結束時間</th>
-                <th style="width: 150px;">時長</th>
-                <th style="width: 110px;">版本</th>
-                <th>造訪地點</th>
-                <th style="width: 220px;">來源檔案</th>
+                <th style="width: 160px;" data-i18n="th.startTime">開始時間</th>
+                <th style="width: 160px;" data-i18n="th.endTime">結束時間</th>
+                <th style="width: 150px;" data-i18n="th.duration">時長</th>
+                <th style="width: 110px;" data-i18n="th.version">版本</th>
+                <th data-i18n="th.locations">造訪地點</th>
+                <th style="width: 220px;" data-i18n="th.sourceFile">來源檔案</th>
               </tr>
             </thead>
             <tbody id="sessions-tbody"></tbody>
@@ -442,15 +440,15 @@
     <!-- Site Footer: Last Update Time & All Data Sources -->
     <footer class="site-footer">
       <div class="footer-row">
-        <span><strong>WolfSCTool</strong> · 網站最後更新時間：<span id="site-last-updated" class="mono">--</span></span>
-        <a data-repo-link href="#" target="_blank" rel="noopener noreferrer">GitHub 專案原始碼 ↗</a>
+        <span><strong>WolfSCTool</strong> · <span data-i18n="footer.updated">網站最後更新時間：</span><span id="site-last-updated" class="mono">--</span></span>
+        <a data-repo-link href="#" target="_blank" rel="noopener noreferrer" data-i18n="footer.repo">GitHub 專案原始碼 ↗</a>
       </div>
       <div class="footer-sources">
-        <span>資料來源：</span>
-        <a href="https://github.com/StarCitizenWiki/scunpacked-data" target="_blank" rel="noopener noreferrer">StarCitizenWiki / scunpacked-data</a>（全藍圖目錄，每日自動更新）·
-        <a href="https://finder.cstone.space/" target="_blank" rel="noopener noreferrer">Cornerstone Universal Item Finder</a>（商店與物品詳情查詢連結）·
-        <a href="https://scmdb.net/" target="_blank" rel="noopener noreferrer">SCMDB</a>（合約任務預估獎金資料，每日自動更新）·
-        <span>本機 <code>StarCitizen\LIVE\Game.log</code> 與 <code>logbackups</code>（個人紀錄僅存於瀏覽器 IndexedDB，不經任何伺服器）</span>
+        <span data-i18n="footer.sources">資料來源：</span>
+        <a href="https://github.com/StarCitizenWiki/scunpacked-data" target="_blank" rel="noopener noreferrer">StarCitizenWiki / scunpacked-data</a><span data-i18n="footer.bpCatalogDesc">（全藍圖目錄，每日自動更新）</span>·
+        <a href="https://finder.cstone.space/" target="_blank" rel="noopener noreferrer">Cornerstone Universal Item Finder</a><span data-i18n="footer.cstoneDesc">（商店與物品詳情查詢連結）</span>·
+        <a href="https://scmdb.net/" target="_blank" rel="noopener noreferrer">SCMDB</a><span data-i18n="footer.scmdbDesc">（合約任務預估獎金資料，每日自動更新）</span>·
+        <span><span data-i18n="footer.localPrefix">本機 </span><code>StarCitizen\LIVE\Game.log</code><span data-i18n="footer.localMid"> 與 </span><code>logbackups</code><span data-i18n="footer.localSuffix">（個人紀錄僅存於瀏覽器 IndexedDB，不經任何伺服器）</span></span>
       </div>
     </footer>
   </div>
@@ -459,46 +457,46 @@
   <dialog id="modal-folder-guide" class="mfd-dialog" aria-labelledby="modal-folder-guide-title">
     <div class="modal-card">
       <div class="modal-header">
-        <h3 id="modal-folder-guide-title" class="modal-title">如何找到 Star Citizen 的 LIVE 資料夾？</h3>
-        <button type="button" id="btn-close-guide" class="modal-close" title="關閉" aria-label="關閉"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+        <h3 id="modal-folder-guide-title" class="modal-title" data-i18n="modal.title">如何找到 Star Citizen 的 LIVE 資料夾？</h3>
+        <button type="button" id="btn-close-guide" class="modal-close" title="關閉" aria-label="關閉" data-i18n-title="modal.close" data-i18n-aria-label="modal.close"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
       </div>
       <div class="modal-body">
         <div class="radio-group">
           <div class="radio-card" style="cursor:default;">
             <div>
-              <strong>1. 常見安裝路徑</strong>
+              <strong data-i18n="guide.1Title">1. 常見安裝路徑</strong>
               <div class="meta-sub" style="margin-top:4px;">
-                預設通常位於：<br />
+                <span data-i18n="guide.1Prefix">預設通常位於：</span><br />
                 <code>C:\Program Files\Roberts Space Industries\StarCitizen\LIVE</code><br />
-                或自訂磁碟機例如：<code>D:\RSI\Game\StarCitizen\LIVE</code>
+                <span data-i18n="guide.1Or">或自訂磁碟機例如：</span><code>D:\RSI\Game\StarCitizen\LIVE</code>
               </div>
             </div>
           </div>
           <div class="radio-card" style="cursor:default;">
             <div>
-              <strong>2. 忘記裝在哪？從 RSI Launcher 查看</strong>
+              <strong data-i18n="guide.2Title">2. 忘記裝在哪？從 RSI Launcher 查看</strong>
               <div class="meta-sub" style="margin-top:4px;">
-                打開 <strong>RSI Launcher</strong> → 點右上角 <strong>Settings（齒輪）</strong> → 查看 <strong>Library Folder</strong> 路徑，進入裡面的 <code>StarCitizen\LIVE</code> 即可。
+                <span data-i18n="guide.2a">打開 </span><strong>RSI Launcher</strong><span data-i18n="guide.2b"> → 點右上角 </span><strong data-i18n="guide.2Settings">Settings（齒輪）</strong><span data-i18n="guide.2c"> → 查看 </span><strong>Library Folder</strong><span data-i18n="guide.2d"> 路徑，進入裡面的 </span><code>StarCitizen\LIVE</code><span data-i18n="guide.2e"> 即可。</span>
               </div>
             </div>
           </div>
           <div class="radio-card" style="cursor:default;">
             <div>
-              <strong>3. 確認選對資料夾</strong>
+              <strong data-i18n="guide.3Title">3. 確認選對資料夾</strong>
               <div class="meta-sub" style="margin-top:4px;">
-                資料夾內應能看到 <code>Game.log</code> 檔案與 <code>logbackups</code> 子資料夾。請直接選取 <code>LIVE</code> 資料夾本身（本工具僅在瀏覽器本機讀取，絕不會修改或上傳任何檔案）。
+                <span data-i18n="guide.3a">資料夾內應能看到 </span><code>Game.log</code><span data-i18n="guide.3b"> 檔案與 </span><code>logbackups</code><span data-i18n="guide.3c"> 子資料夾。請直接選取 </span><code>LIVE</code><span data-i18n="guide.3d"> 資料夾本身（本工具僅在瀏覽器本機讀取，絕不會修改或上傳任何檔案）。</span>
               </div>
             </div>
           </div>
         </div>
         <label class="toggle-label" style="align-self:flex-start;">
           <input id="chk-skip-guide" type="checkbox" />
-          <span>下次不再顯示此教學</span>
+          <span data-i18n="guide.skip">下次不再顯示此教學</span>
         </label>
       </div>
       <div class="modal-footer">
-        <button id="btn-guide-cancel" class="btn btn-secondary">取消</button>
-        <button id="btn-guide-proceed" class="btn btn-primary">開始選擇 LIVE 資料夾</button>
+        <button id="btn-guide-cancel" class="btn btn-secondary" data-i18n="common.cancel">取消</button>
+        <button id="btn-guide-proceed" class="btn btn-primary" data-i18n="guide.proceed">開始選擇 LIVE 資料夾</button>
       </div>
     </div>
   </dialog>

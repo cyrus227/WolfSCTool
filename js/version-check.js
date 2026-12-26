@@ -1,6 +1,8 @@
 // Lightweight static-site update detector using ./catalogs/build_info.json
 // Polls periodically and on tab focus; reveals #btn-site-update when a newer deploy is live.
 
+import { t } from "./i18n.js";
+
 const CHECK_INTERVAL_MS = 3 * 60 * 1000; // 3 minutes
 const MIN_FOCUS_GAP_MS = 30 * 1000;      // throttle visibilitychange checks
 
@@ -11,6 +13,15 @@ export function startVersionWatcher(initialInfo = null) {
   let baselineKey = initialInfo ? makeKey(initialInfo) : null;
   let lastCheckAt = Date.now();
   let updateFound = false;
+  let updateSha = "";
+
+  function renderUpdateTitle() {
+    btn.title = t("update.title", { sha: updateSha });
+  }
+  // Keep the tooltip in the active language on live language switches.
+  window.addEventListener("wolfsc:lang-changed", () => {
+    if (updateFound) renderUpdateTitle();
+  });
 
   btn.onclick = () => {
     // Force fresh fetch of HTML & assets
@@ -37,8 +48,8 @@ export function startVersionWatcher(initialInfo = null) {
       }
       if (key !== baselineKey) {
         updateFound = true;
-        const sha = info.commitSha ? ` (${info.commitSha})` : "";
-        btn.title = `網站已部署新版本${sha}，點擊立即重新載入`;
+        updateSha = info.commitSha ? ` (${info.commitSha})` : "";
+        renderUpdateTitle();
         btn.classList.remove("hidden");
       }
     } catch {}
