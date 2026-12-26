@@ -433,6 +433,47 @@ function fillChoiceSelect(selectEl, choices, selectedId) {
   }
 }
 
+// Native <dialog> helpers: showModal()/close() feature-detected with a
+// .hidden fallback so Node mock-DOM tests never throw. The native `close`
+// event (Escape, close buttons, backdrop click) restores .hidden and
+// returns focus to the triggering element.
+function ensureDialogSync(el) {
+  if (!el || el._loCloseBound || typeof el.addEventListener !== "function") return;
+  el._loCloseBound = true;
+  el.addEventListener("close", () => {
+    el.classList.add("hidden");
+    const target = el._loReturnFocus;
+    el._loReturnFocus = null;
+    if (target && typeof target.focus === "function") {
+      try { target.focus(); } catch {}
+    }
+  });
+}
+function openDialog(el) {
+  if (!el) return;
+  ensureDialogSync(el);
+  if (typeof document !== "undefined" && document.activeElement && document.activeElement !== document.body) {
+    el._loReturnFocus = document.activeElement;
+  }
+  el.classList.remove("hidden");
+  if (typeof el.showModal === "function" && !el.open) {
+    try { el.showModal(); } catch {}
+  }
+}
+function closeDialog(el) {
+  if (!el) return;
+  ensureDialogSync(el);
+  if (typeof el.close === "function" && el.open) {
+    try { el.close(); return; } catch {}
+  }
+  el.classList.add("hidden");
+  const target = el._loReturnFocus;
+  el._loReturnFocus = null;
+  if (target && typeof target.focus === "function") {
+    try { target.focus(); } catch {}
+  }
+}
+
 export function createCompareModalController(ctx) {
   const { state, $, getActiveRule, showToast } = ctx;
   let leftChoice = "stock";
@@ -583,7 +624,7 @@ export function createCompareModalController(ctx) {
             tr.innerHTML = `
               <td>
                 <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                  <span class="size-badge">S${r.size || "?"}</span>
+                  <span class="slot-size-badge">S${r.size || "?"}</span>
                   <span>${escapeAttr(r.label)}</span>
                   ${ctrl}
                 </div>
@@ -608,18 +649,18 @@ export function createCompareModalController(ctx) {
     const chk = $("compare-diff-only");
     if (chk) chk.checked = diffOnly;
     renderCompareModal();
-    $("compare-modal-backdrop")?.classList.remove("hidden");
+    openDialog($("compare-modal-backdrop"));
   }
 
   function bindEvents() {
     const openBtn = $("btn-open-compare");
     if (openBtn) openBtn.onclick = () => openCompareModal();
     const closeBtn = $("btn-close-compare");
-    if (closeBtn) closeBtn.onclick = () => $("compare-modal-backdrop")?.classList.add("hidden");
+    if (closeBtn) closeBtn.onclick = () => closeDialog($("compare-modal-backdrop"));
     const backdrop = $("compare-modal-backdrop");
     if (backdrop) {
       backdrop.onclick = (e) => {
-        if (e.target === backdrop) backdrop.classList.add("hidden");
+        if (e.target === backdrop) closeDialog(backdrop);
       };
     }
     const selL = $("compare-left-select");

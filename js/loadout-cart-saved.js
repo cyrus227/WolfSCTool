@@ -12,8 +12,63 @@ export function cartItemId(shipClass, itemName) {
   return `${shipClass || "unknown"}::${itemName || ""}`;
 }
 
+// Native <dialog> helpers: showModal()/close() feature-detected with a
+// .hidden fallback so Node mock-DOM tests never throw. The native `close`
+// event (Escape, close buttons, backdrop click) restores .hidden and
+// returns focus to the triggering element.
+function ensureDialogSync(el) {
+  if (!el || el._loCloseBound || typeof el.addEventListener !== "function") return;
+  el._loCloseBound = true;
+  el.addEventListener("close", () => {
+    el.classList.add("hidden");
+    const target = el._loReturnFocus;
+    el._loReturnFocus = null;
+    if (target && typeof target.focus === "function") {
+      try { target.focus(); } catch {}
+    }
+  });
+}
+function openDialog(el) {
+  if (!el) return;
+  ensureDialogSync(el);
+  if (typeof document !== "undefined" && document.activeElement && document.activeElement !== document.body) {
+    el._loReturnFocus = document.activeElement;
+  }
+  el.classList.remove("hidden");
+  if (typeof el.showModal === "function" && !el.open) {
+    try { el.showModal(); } catch {}
+  }
+}
+function closeDialog(el) {
+  if (!el) return;
+  ensureDialogSync(el);
+  if (typeof el.close === "function" && el.open) {
+    try { el.close(); return; } catch {}
+  }
+  el.classList.add("hidden");
+  const target = el._loReturnFocus;
+  el._loReturnFocus = null;
+  if (target && typeof target.focus === "function") {
+    try { target.focus(); } catch {}
+  }
+}
+
+const ICON_X = '<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 5l14 14M19 5L5 19"/></svg>';
+
 export function createCartSavedController(ctx) {
   const { state, $, getActiveRule, getManualPips, selectShip, renderPresets, renderAll, renderPowerAndKpis, saveLastBuild, showToast, onCompareSaved } = ctx;
+  const cloneJson = (v) => JSON.parse(JSON.stringify(v));
+  let clearAllArmTimer = null;
+  function disarmClearAll() {
+    clearTimeout(clearAllArmTimer);
+    clearAllArmTimer = null;
+    const btn = $("btn-cart-clear-all");
+    if (btn) {
+      btn.textContent = "清空購物車";
+      btn.classList.remove("is-armed");
+      if (btn.dataset) delete btn.dataset.armed;
+    }
+  }
 
 // Saved Loadouts (My Loadout) — self-contained localStorage persistence
 function updateSavedBadge() {
@@ -50,7 +105,7 @@ function applySavedLoadout(rec) {
   renderPresets();
   renderAll();
   saveLastBuild();
-  $("saved-modal-backdrop").classList.add("hidden");
+  closeDialog($("saved-modal-backdrop"));
   showToast(`已載入配裝「${rec.name}」`);
 }
 
@@ -62,7 +117,7 @@ function openSavedModal(focusSaveInput = false) {
   }
   $("saved-search").value = "";
   renderSavedModal();
-  $("saved-modal-backdrop").classList.remove("hidden");
+  openDialog($("saved-modal-backdrop"));
   if (focusSaveInput) {
     setTimeout(() => {
       $("saved-name-input").focus();
@@ -87,7 +142,7 @@ function renderSavedModal() {
   const tbody = $("saved-tbody");
   tbody.innerHTML = "";
   if (!list.length) {
-    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;" class="meta-sub">${state.savedLoadouts.length ? "找不到符合條件的已儲存配裝。" : "尚未儲存任何配裝，請在上方輸入名稱並點擊「💾 儲存目前配裝」。"}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:28px;" class="meta-sub">${state.savedLoadouts.length ? "找不到符合條件的已儲存配裝。" : "尚未儲存任何配裝，請在上方輸入名稱並點擊「儲存目前配裝」。"}</td></tr>`;
     return;
   }
 
@@ -108,30 +163,44 @@ function renderSavedModal() {
         <button type="button" class="btn btn-primary btn-sm" data-saved-act="load">載入</button>
         <button type="button" class="btn btn-secondary btn-sm" data-saved-act="compare" title="將目前配裝與此存檔並排比較">比較</button>
         <button type="button" class="btn btn-secondary btn-sm" data-saved-act="overwrite" title="用目前畫面上的艦船配裝覆寫此存檔">覆寫</button>
-        <button type="button" class="btn-cart-remove" data-saved-act="delete" title="刪除此配裝" aria-label="刪除此配裝" style="vertical-align:middle;margin-left:2px;">✕</button>
+        <button type="button" class="btn-cart-remove" data-saved-act="delete" title="刪除此配裝" aria-label="刪除此配裝" style="vertical-align:middle;margin-left:2px;">${ICON_X}</button>
       </td>
     `;
     tr.querySelector('[data-saved-act="load"]').onclick = () => applySavedLoadout(rec);
     tr.querySelector('[data-saved-act="compare"]').onclick = () => {
-      $("saved-modal-backdrop").classList.add("hidden");
+      closeDialog($("saved-modal-backdrop"));
       if (onCompareSaved) onCompareSaved(rec.id);
     };
     tr.querySelector('[data-saved-act="overwrite"]').onclick = () => {
       if (!state.ship) return;
       const updated = snapshotCurrentLoadout(rec.name, rec.note);
       if (!updated) return;
+      const snapshot = cloneJson(state.savedLoadouts);
       updated.id = rec.id;
       const idx = state.savedLoadouts.findIndex((x) => x.id === rec.id);
       if (idx >= 0) state.savedLoadouts[idx] = updated;
       saveSavedLoadouts(state.savedLoadouts);
       renderSavedModal();
-      showToast(`已覆寫更新「${rec.name}」`);
+      showToast(`已覆寫更新「${rec.name}」`, {
+        onUndo: () => {
+          state.savedLoadouts = cloneJson(snapshot);
+          saveSavedLoadouts(state.savedLoadouts);
+          renderSavedModal();
+        }
+      });
     };
     tr.querySelector('[data-saved-act="delete"]').onclick = () => {
+      const snapshot = cloneJson(state.savedLoadouts);
       state.savedLoadouts = state.savedLoadouts.filter((x) => x.id !== rec.id);
       saveSavedLoadouts(state.savedLoadouts);
       renderSavedModal();
-      showToast(`已刪除配裝「${rec.name}」`);
+      showToast(`已刪除配裝「${rec.name}」`, {
+        onUndo: () => {
+          state.savedLoadouts = cloneJson(snapshot);
+          saveSavedLoadouts(state.savedLoadouts);
+          renderSavedModal();
+        }
+      });
     };
     tbody.appendChild(tr);
   }
@@ -305,7 +374,7 @@ function renderCartModal() {
       <td class="mono" style="text-align:right;">${item.isLoot ? "--" : fmtNum(subtotal)}</td>
       <td class="cart-check-cell"><input type="checkbox" data-chk="bought" ${item.bought ? "checked" : ""} aria-label="已購買" /></td>
       <td class="cart-check-cell"><input type="checkbox" data-chk="installed" ${item.installed ? "checked" : ""} aria-label="已安裝" /></td>
-      <td style="text-align:center;"><button type="button" class="btn-cart-remove" title="從購物車移除" aria-label="從購物車移除">✕</button></td>
+      <td style="text-align:center;"><button type="button" class="btn-cart-remove" title="從購物車移除" aria-label="從購物車移除">${ICON_X}</button></td>
     `;
 
     tr.querySelectorAll(".cart-qty-btn").forEach((b) => {
@@ -329,10 +398,19 @@ function renderCartModal() {
       renderCartModal();
     };
     tr.querySelector(".btn-cart-remove").onclick = () => {
+      const snapshot = cloneJson(state.cart);
       state.cart = state.cart.filter((c) => c.id !== item.id);
       saveCart(state.cart);
       renderCartModal();
       renderPowerAndKpis();
+      showToast(`已移除購物車項目「${item.name}」`, {
+        onUndo: () => {
+          state.cart = cloneJson(snapshot);
+          saveCart(state.cart);
+          renderCartModal();
+          renderPowerAndKpis();
+        }
+      });
     };
 
     tbody.appendChild(tr);
@@ -342,9 +420,9 @@ function renderCartModal() {
 function bindEvents() {
     $("btn-open-saved").onclick = () => openSavedModal(false);
     $("btn-quick-save-loadout").onclick = () => openSavedModal(true);
-    $("btn-close-saved").onclick = () => $("saved-modal-backdrop").classList.add("hidden");
+    $("btn-close-saved").onclick = () => closeDialog($("saved-modal-backdrop"));
     $("saved-modal-backdrop").onclick = (e) => {
-      if (e.target === $("saved-modal-backdrop")) $("saved-modal-backdrop").classList.add("hidden");
+      if (e.target === $("saved-modal-backdrop")) closeDialog($("saved-modal-backdrop"));
     };
     $("saved-search").oninput = renderSavedModal;
     const doSaveCurrent = () => {
@@ -396,11 +474,12 @@ function bindEvents() {
     $("btn-add-all-cart").onclick = addAllRouteToCart;
     $("btn-open-cart").onclick = () => {
       renderCartModal();
-      $("cart-modal-backdrop").classList.remove("hidden");
+      disarmClearAll();
+      openDialog($("cart-modal-backdrop"));
     };
-    $("btn-close-cart").onclick = () => $("cart-modal-backdrop").classList.add("hidden");
+    $("btn-close-cart").onclick = () => { disarmClearAll(); closeDialog($("cart-modal-backdrop")); };
     $("cart-modal-backdrop").onclick = (e) => {
-      if (e.target === $("cart-modal-backdrop")) $("cart-modal-backdrop").classList.add("hidden");
+      if (e.target === $("cart-modal-backdrop")) { disarmClearAll(); closeDialog($("cart-modal-backdrop")); }
     };
     document.querySelectorAll("#cart-group-switch .build-switch-btn").forEach((b) => {
       b.onclick = () => {
@@ -409,23 +488,59 @@ function bindEvents() {
       };
     });
     $("btn-cart-clear-done").onclick = () => {
+      const snapshot = cloneJson(state.cart);
       const before = state.cart.length;
       state.cart = state.cart.filter((c) => !c.installed);
+      const removed = before - state.cart.length;
       saveCart(state.cart);
       renderCartModal();
       renderPowerAndKpis();
-      showToast(`已清除 ${before - state.cart.length} 項已安裝項目`);
+      if (removed > 0) {
+        showToast(`已清除 ${removed} 項已安裝項目`, {
+          onUndo: () => {
+            state.cart = cloneJson(snapshot);
+            saveCart(state.cart);
+            renderCartModal();
+            renderPowerAndKpis();
+          }
+        });
+      } else {
+        showToast("已清除 0 項已安裝項目");
+      }
     };
-    $("btn-cart-clear-all").onclick = () => {
+    $("btn-cart-clear-all").onclick = (e) => {
       if (!state.cart.length) return;
+      const btn = e.currentTarget;
+      if (!btn.dataset.armed) {
+        btn.dataset.armed = "1";
+        btn.textContent = "再點一次確認清空";
+        btn.classList.add("is-armed");
+        clearTimeout(clearAllArmTimer);
+        clearAllArmTimer = setTimeout(disarmClearAll, 4000);
+        return;
+      }
+      disarmClearAll();
+      const snapshot = cloneJson(state.cart);
       state.cart = [];
       saveCart(state.cart);
       renderCartModal();
       renderPowerAndKpis();
-      showToast("已清空購物車");
+      showToast("已清空購物車", {
+        onUndo: () => {
+          state.cart = cloneJson(snapshot);
+          saveCart(state.cart);
+          renderCartModal();
+          renderPowerAndKpis();
+        }
+      });
     };
     $("btn-cart-copy").onclick = async () => {
-      await navigator.clipboard.writeText(buildCartPendingText(state.cart));
+      try {
+        await navigator.clipboard.writeText(buildCartPendingText(state.cart));
+      } catch {
+        showToast("無法存取剪貼簿，請手動複製");
+        return;
+      }
       showToast("已複製待採購／待安裝清單！");
     };
 }
