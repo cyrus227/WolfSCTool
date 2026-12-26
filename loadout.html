@@ -41,7 +41,7 @@
       </div>
     </header>
 
-    <div id="lo-toast" class="toast hidden" role="status" aria-live="polite"></div>
+    <div id="lo-toast" class="toast hidden" role="status" aria-live="polite" popover="manual"></div>
 
     <!-- Ship & Build Type Selector -->
     <section class="card lo-selector-card">
@@ -257,10 +257,10 @@
   </div>
 
   <!-- Erkul Bookmarklet Export Modal -->
-  <div id="erkul-modal-backdrop" class="lo-modal-backdrop hidden">
+  <dialog id="erkul-modal-backdrop" class="lo-dialog hidden" aria-labelledby="erkul-modal-title">
     <div class="lo-modal">
       <div class="lo-modal-head">
-        <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5z"/></svg>匯出到 Erkul（純靜態自動點選書籤小工具）</strong>
+        <strong id="erkul-modal-title"><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5z"/></svg>匯出到 Erkul（純靜態自動點選書籤小工具）</strong>
         <button id="btn-close-erkul" class="btn btn-secondary btn-sm">關閉</button>
       </div>
       <div class="lo-modal-body">
@@ -298,13 +298,13 @@
         <button id="btn-close-erkul-2" class="btn btn-secondary btn-sm">完成</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Saved Loadouts Modal (My Loadout) -->
-  <div id="saved-modal-backdrop" class="lo-modal-backdrop hidden">
+  <dialog id="saved-modal-backdrop" class="lo-dialog lo-dialog-wide hidden" aria-labelledby="saved-modal-title">
     <div class="lo-modal lo-modal-wide">
       <div class="lo-modal-head">
-        <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7h18"/></svg>我的配裝（My Loadout）</strong>
+        <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7V5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 7h18"/></svg><span id="saved-modal-title">我的配裝（My Loadout）</span></strong>
         <button id="btn-close-saved" class="btn btn-secondary btn-sm">關閉</button>
       </div>
       <div class="lo-modal-body">
@@ -345,14 +345,14 @@
         <span class="meta-sub">所有配裝皆獨立儲存於本機瀏覽器 localStorage</span>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Shopping Cart Modal -->
-  <div id="cart-modal-backdrop" class="lo-modal-backdrop hidden">
+  <dialog id="cart-modal-backdrop" class="lo-dialog lo-dialog-wide hidden" aria-labelledby="cart-modal-title">
     <div class="lo-modal lo-modal-wide">
       <div class="lo-modal-head">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 3h3l2.6 12.5a2 2 0 0 0 2 1.5h8.9a2 2 0 0 0 2-1.6L22 7H6"/><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></svg>採購購物車</strong>
+          <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 3h3l2.6 12.5a2 2 0 0 0 2 1.5h8.9a2 2 0 0 0 2-1.6L22 7H6"/><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></svg><span id="cart-modal-title">採購購物車</span></strong>
           <div class="build-switch" id="cart-group-switch" role="group" aria-label="購物車分組方式">
             <button type="button" class="build-switch-btn active" data-group="hub">依地點</button>
             <button type="button" class="build-switch-btn" data-group="ship">依艦船</button>
@@ -388,16 +388,17 @@
         <button id="btn-cart-copy" class="btn btn-secondary btn-sm">複製待買清單</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Swap Component Modal -->
-  <div id="swap-modal-backdrop" class="lo-modal-backdrop hidden">
+  <dialog id="swap-modal-backdrop" class="lo-dialog lo-dialog-drawer hidden" aria-labelledby="swap-modal-title">
     <div class="lo-modal lo-modal-wide">
       <div class="lo-modal-head">
-        <strong id="swap-modal-title">更換組件</strong>
+        <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg><span id="swap-modal-title">更換組件</span></strong>
         <button id="btn-close-swap" class="btn btn-secondary btn-sm">關閉</button>
       </div>
       <div class="lo-modal-body">
+        <div id="swap-headroom" class="swap-headroom" aria-live="polite"></div>
         <div class="filter-bar" style="margin-bottom:10px;">
           <input id="swap-search" aria-label="搜尋組件名稱" class="select-input" style="flex:1;" type="search" placeholder="搜尋組件名稱..." />
           <select id="swap-source-filter" aria-label="組件來源篩選" class="select-input">
@@ -441,14 +442,14 @@
         <span class="meta-sub">點擊任一列立即套用</span>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Compare Loadouts Modal -->
-  <div id="compare-modal-backdrop" class="lo-modal-backdrop hidden">
+  <dialog id="compare-modal-backdrop" class="lo-dialog lo-dialog-wide hidden" aria-labelledby="compare-modal-title">
     <div class="lo-modal lo-modal-wide">
       <div class="lo-modal-head">
         <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-          <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v18"/><path d="M5 21h14"/><path d="M12 6H5m7 0h7"/><path d="M5 6l-2.4 6h4.8z"/><path d="M19 6l-2.4 6h4.8z"/></svg>並排配裝比較（Compare Mode）</strong>
+          <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v18"/><path d="M5 21h14"/><path d="M12 6H5m7 0h7"/><path d="M5 6l-2.4 6h4.8z"/><path d="M19 6l-2.4 6h4.8z"/></svg><span id="compare-modal-title">並排配裝比較（Compare Mode）</span></strong>
           <span id="compare-ship-relation" class="pill pill-indigo">--</span>
         </div>
         <button id="btn-close-compare" class="btn btn-secondary btn-sm">關閉</button>
@@ -525,22 +526,28 @@
         <span class="meta-sub">綠色表示右 B 較佳，紅色表示左 A 較佳（EM / IR / 散熱負載 / 滿充時間 / 預算以越低越佳）</span>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <!-- Rule Editor Modal -->
-  <div id="rule-modal-backdrop" class="lo-modal-backdrop hidden">
+  <dialog id="rule-modal-backdrop" class="lo-dialog hidden" aria-labelledby="rule-modal-title">
     <div class="lo-modal">
       <div class="lo-modal-head">
-        <strong id="rule-modal-title">編輯配裝規則</strong>
+        <strong><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/></svg><span id="rule-modal-title">編輯配裝規則</span></strong>
         <button id="btn-close-rule" class="btn btn-secondary btn-sm">關閉</button>
       </div>
       <div class="lo-modal-body">
+        <div class="rule-field rule-meta-field" data-rule-section="meta">
+          <label>規則類型名稱</label>
+          <input id="rf-name" aria-label="規則類型名稱" class="select-input" type="text" />
+        </div>
+        <div id="rule-tab-bar" class="rule-tab-bar" role="tablist" aria-label="規則編輯分頁">
+          <button type="button" class="rule-tab active" role="tab" aria-selected="true" data-rule-tab-btn="sources_shop">組件來源與採購</button>
+          <button type="button" class="rule-tab" role="tab" aria-selected="false" data-rule-tab-btn="weapons_missiles">武器與飛彈</button>
+          <button type="button" class="rule-tab" role="tab" aria-selected="false" data-rule-tab-btn="core">核心組件</button>
+          <button type="button" class="rule-tab" role="tab" aria-selected="false" data-rule-tab-btn="power_stealth">電力與潛行</button>
+        </div>
         <div class="rule-grid">
-          <div class="rule-field" data-rule-section="meta">
-            <label>規則類型名稱</label>
-            <input id="rf-name" aria-label="規則類型名稱" class="select-input" type="text" />
-          </div>
-          <div class="rule-field rule-field-full" data-rule-section="shopping">
+          <div class="rule-field rule-field-full" data-rule-section="shopping" data-rule-tab="sources_shop">
             <div class="source-checklist-head">
               <label style="margin:0;">允許組件來源（可複選）</label>
               <div style="display:flex;gap:6px;">
@@ -550,7 +557,7 @@
             </div>
             <div id="rf-sources-checklist" class="source-checklist"></div>
           </div>
-          <div class="rule-field" data-rule-section="weapons">
+          <div class="rule-field" data-rule-section="weapons" data-rule-tab="weapons_missiles">
             <label>主武器策略</label>
             <select id="rf-weapon" aria-label="主武器策略" class="select-input">
               <option value="energy_hybrid_95">全能量優先（效率 &lt; 95% 混搭實彈，大槽優先兩兩一組）</option>
@@ -559,7 +566,7 @@
               <option value="keep_stock">保留原廠武器</option>
             </select>
           </div>
-          <div class="rule-field" data-rule-section="weapons">
+          <div class="rule-field" data-rule-section="weapons" data-rule-tab="weapons_missiles">
             <label>主武器類型偏好</label>
             <select id="rf-weapon-type" aria-label="主武器類型偏好" class="select-input">
               <option value="any">不限（Cannon / Repeater / Gatling，預設避開蓄力）</option>
@@ -569,7 +576,7 @@
             </select>
             <label class="rule-check" style="margin-top:6px;" title="在符合條件且 DPS 達該尺寸最高值 85% 以上的候選武器中，優先挑選 EM 較低者。"><input id="rf-low-em-wpn" type="checkbox" /> 優先選擇較低 EM 武器（DPS ≥ 85%）</label>
           </div>
-          <div class="rule-field" data-rule-section="weapons">
+          <div class="rule-field" data-rule-section="weapons" data-rule-tab="weapons_missiles">
             <label>非駕駛員武器（砲塔）策略</label>
             <select id="rf-non-pilot-weapon" aria-label="非駕駛員武器策略" class="select-input">
               <option value="remove_all">全部移除（有駕駛員武器時；無則跟隨主武器策略，預設）</option>
@@ -577,7 +584,7 @@
               <option value="follow_main">跟隨主武器策略</option>
             </select>
           </div>
-          <div class="rule-field" data-rule-section="core">
+          <div class="rule-field" data-rule-section="core" data-rule-tab="core">
             <label>護盾策略</label>
             <select id="rf-shield" aria-label="護盾策略" class="select-input">
               <option value="high_hp_eff">高血量高效率（兼顧省電）</option>
@@ -586,7 +593,7 @@
               <option value="keep_stock">保留原廠護盾</option>
             </select>
           </div>
-          <div class="rule-field" data-rule-section="core">
+          <div class="rule-field" data-rule-section="core" data-rule-tab="core">
             <label>躍遷引擎策略</label>
             <select id="rf-qt" aria-label="躍遷引擎策略" class="select-input">
               <option value="balanced">速度與航程平衡（Civilian A 優先，無則最高效率）</option>
@@ -596,7 +603,7 @@
               <option value="keep_stock">保留原廠躍遷</option>
             </select>
           </div>
-          <div class="rule-field" data-rule-section="core">
+          <div class="rule-field" data-rule-section="core" data-rule-tab="core">
             <label>雷達策略</label>
             <select id="rf-radar" aria-label="雷達策略" class="select-input">
               <option value="low_pip_high_aim">最少電力格數換最高 Aim-Assist</option>
@@ -605,31 +612,31 @@
               <option value="keep_stock">保留原廠雷達</option>
             </select>
           </div>
-          <div class="rule-field" data-rule-section="shopping">
+          <div class="rule-field" data-rule-section="shopping" data-rule-tab="sources_shop">
             <label>採購路線最佳化</label>
             <select id="rf-route" aria-label="採購路線最佳化" class="select-input">
               <option value="fewest_stops">最少跑點優先（略貴無妨）</option>
               <option value="cheapest">最低總價優先</option>
             </select>
           </div>
-          <div class="rule-field" data-rule-section="power">
+          <div class="rule-field" data-rule-section="power" data-rule-tab="core">
             <label>維生固定電力格數（戰鬥模式）</label>
             <input id="rf-life" aria-label="維生固定電力格數" class="select-input" type="number" min="0" max="2" value="1" />
           </div>
         </div>
 
         <div class="rule-grid" style="margin-top:12px;">
-          <div class="rule-field" data-rule-section="weapons missiles core">
+          <div class="rule-field" data-rule-section="weapons missiles core" data-rule-tab="weapons_missiles core">
             <label>硬體與飛彈規則</label>
-            <label class="rule-check" data-rule-section="weapons"><input id="rf-match-vel" type="checkbox" /> 主武器彈速一致化</label>
-            <label class="rule-check" data-rule-section="missiles"><input id="rf-max-rack" type="checkbox" /> 可換飛彈架一律選最大飛彈尺寸</label>
-            <label class="rule-check" data-rule-section="missiles"><input id="rf-em-msl" type="checkbox" /> S1–S3 飛彈一律使用 EM 飛彈</label>
-            <label class="rule-check" data-rule-section="core"><input id="rf-keep-pp" type="checkbox" /> 發電廠夠用就保留原廠（不硬追最高）</label>
-            <label class="rule-check" data-rule-section="core"><input id="rf-keep-cool" type="checkbox" /> 冷卻器夠用就保留原廠</label>
-            <label class="rule-check" data-rule-section="core"><input id="rf-rm-cool" type="checkbox" /> 雙冷卻器單顆夠用時自動拆除第 2 顆</label>
-            <label class="rule-check" data-rule-section="core" title="大型艦船（S5 以上）會依目前配裝的剩餘電力模擬所有候選雷達，自動挑選實際 Aim-Assist 最遠的型號；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船依剩餘電力選最遠 Aim-Assist（僅 S5 以下省電）</label>
+            <label class="rule-check" data-rule-section="weapons" data-rule-tab="weapons_missiles"><input id="rf-match-vel" type="checkbox" /> 主武器彈速一致化</label>
+            <label class="rule-check" data-rule-section="missiles" data-rule-tab="weapons_missiles"><input id="rf-max-rack" type="checkbox" /> 可換飛彈架一律選最大飛彈尺寸</label>
+            <label class="rule-check" data-rule-section="missiles" data-rule-tab="weapons_missiles"><input id="rf-em-msl" type="checkbox" /> S1–S3 飛彈一律使用 EM 飛彈</label>
+            <label class="rule-check" data-rule-section="core" data-rule-tab="core"><input id="rf-keep-pp" type="checkbox" /> 發電廠夠用就保留原廠（不硬追最高）</label>
+            <label class="rule-check" data-rule-section="core" data-rule-tab="core"><input id="rf-keep-cool" type="checkbox" /> 冷卻器夠用就保留原廠</label>
+            <label class="rule-check" data-rule-section="core" data-rule-tab="core"><input id="rf-rm-cool" type="checkbox" /> 雙冷卻器單顆夠用時自動拆除第 2 顆</label>
+            <label class="rule-check" data-rule-section="core" data-rule-tab="core" title="大型艦船（S5 以上）會依目前配裝的剩餘電力模擬所有候選雷達，自動挑選實際 Aim-Assist 最遠的型號；S5 以下中小型艦船才套用省電策略。"><input id="rf-radar-s5" type="checkbox" /> S5 以上大型艦船依剩餘電力選最遠 Aim-Assist（僅 S5 以下省電）</label>
           </div>
-          <div class="rule-field" data-rule-section="power">
+          <div class="rule-field" data-rule-section="power" data-rule-tab="power_stealth">
             <label>SCM 電力分配優先序（由高到低）</label>
             <div id="rf-prio-list" class="prio-list"></div>
             <label class="rule-check" style="margin-top:8px;" title="S5 以上大型艦船引擎仍保底 1 格，剩餘電力會優先分配給雷達等其他系統，最後才給引擎。"><input id="rf-large-eng-lowest" type="checkbox" /> S5 以上大型艦將引擎設為最低順位（保底 1 格）</label>
@@ -651,7 +658,7 @@
         <button id="btn-rule-save" class="btn btn-primary btn-sm">儲存並套用規則</button>
       </div>
     </div>
-  </div>
+  </dialog>
 
   <script type="module" src="./js/loadout-app.js"></script>
   <script>

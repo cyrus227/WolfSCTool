@@ -84,19 +84,130 @@ function clearManualPips(mode = null) {
   }
 }
 
-function showToast(msg) {
-  const el = $("lo-toast");
-  el.textContent = msg;
+// Native <dialog> helpers: showModal()/close() feature-detected with a
+// .hidden fallback so Node mock-DOM tests never throw. The native `close`
+// event (Escape, close buttons, backdrop click) restores .hidden and
+// returns focus to the triggering element.
+function ensureDialogSync(el) {
+  if (!el || el._loCloseBound || typeof el.addEventListener !== "function") return;
+  el._loCloseBound = true;
+  el.addEventListener("close", () => {
+    el.classList.add("hidden");
+    const target = el._loReturnFocus;
+    el._loReturnFocus = null;
+    if (target && typeof target.focus === "function") {
+      try { target.focus(); } catch {}
+    }
+  });
+}
+function openDialog(el) {
+  if (!el) return;
+  ensureDialogSync(el);
+  if (typeof document !== "undefined" && document.activeElement && document.activeElement !== document.body) {
+    el._loReturnFocus = document.activeElement;
+  }
   el.classList.remove("hidden");
+  if (typeof el.showModal === "function" && !el.open) {
+    try { el.showModal(); } catch {}
+  }
+}
+function closeDialog(el) {
+  if (!el) return;
+  ensureDialogSync(el);
+  if (typeof el.close === "function" && el.open) {
+    try { el.close(); return; } catch {}
+  }
+  el.classList.add("hidden");
+  const target = el._loReturnFocus;
+  el._loReturnFocus = null;
+  if (target && typeof target.focus === "function") {
+    try { target.focus(); } catch {}
+  }
+}
+
+// Toast lives in the top layer via popover="manual" so Undo actions stay
+// visible above native <dialog> modals. A modal <dialog> also makes every
+// node outside it inert (top-layer popovers included), so while a dialog is
+// open the toast element is temporarily moved inside the top-most open
+// dialog and returned to its original parent on dismiss / dialog close.
+// Plain calls keep the original 2800ms behaviour; { onUndo } renders a 5s
+// Undo button.
+function topOpenDialog() {
+  if (typeof document.querySelectorAll !== "function") return null;
+  const open = document.querySelectorAll("dialog[open]");
+  return open.length ? open[open.length - 1] : null;
+}
+function placeToast(el) {
+  if (!showToast._home) showToast._home = el.parentNode || document.body;
+  const host = topOpenDialog() || showToast._home;
+  if (host && el.parentNode !== host) host.appendChild(el);
+}
+function showToast(msg, opts = {}) {
+  const el = $("lo-toast");
+  if (!el) return;
+  const { undoLabel = "復原", onUndo = null, durationMs = null } = opts || {};
   clearTimeout(showToast._t);
-  showToast._t = setTimeout(() => el.classList.add("hidden"), 2800);
+  if (!showToast._closeWatch && typeof document.querySelectorAll === "function") {
+    showToast._closeWatch = true;
+    document.querySelectorAll("dialog").forEach((dlg) => {
+      dlg.addEventListener("close", () => {
+        // Dialog closed while the toast was hosted inside it: re-home the
+        // toast (or move it into the next open dialog) and re-show it so
+        // the Undo button stays visible and interactive.
+        if (el.parentNode === dlg && !el.classList.contains("hidden")) {
+          if (typeof el.hidePopover === "function") {
+            try { el.hidePopover(); } catch {}
+          }
+          placeToast(el);
+          if (typeof el.showPopover === "function") {
+            try { el.showPopover(); } catch {}
+          }
+        }
+      });
+    });
+  }
+  el.textContent = "";
+  const text = document.createElement("span");
+  text.textContent = msg;
+  el.appendChild(text);
+  const dismiss = () => {
+    clearTimeout(showToast._t);
+    el.classList.add("hidden");
+    if (typeof el.hidePopover === "function") {
+      try { el.hidePopover(); } catch {}
+    }
+    if (showToast._home && el.parentNode !== showToast._home) {
+      showToast._home.appendChild(el);
+    }
+  };
+  if (typeof onUndo === "function") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "toast-undo-btn";
+    btn.textContent = undoLabel;
+    btn.onclick = () => {
+      dismiss();
+      onUndo();
+      showToast("已復原");
+    };
+    el.appendChild(btn);
+  }
+  el.classList.remove("hidden");
+  if (typeof el.hidePopover === "function") {
+    try { el.hidePopover(); } catch {}
+  }
+  placeToast(el);
+  if (typeof el.showPopover === "function") {
+    try { el.showPopover(); } catch {}
+  }
+  showToast._t = setTimeout(dismiss, durationMs ?? (onUndo ? 5000 : 2800));
 }
 
 function getActiveRule() {
   return state.rules.find((r) => r.id === state.activeRuleId) || state.rules[0];
 }
 
-const swapModal = createSwapModalController({ state, $, getActiveRule, clearManualPips, renderAll, saveLastBuild });
+const swapModal = createSwapModalController({ state, $, getActiveRule, clearManualPips, renderAll, saveLastBuild, getManualPips });
 const ruleModal = createRuleModalController({ state, $, getActiveRule, renderPresets, applyAutoBuild, showToast });
 const compareModal = createCompareModalController({ state, $, getActiveRule, showToast });
 const cartSaved = createCartSavedController({
@@ -916,7 +1027,7 @@ function openErkulModal() {
       ? `目前準備匯出【${payload.ship}】，共 ${cnt} 項非原廠變更組件。`
       : `目前【${payload.ship}】為純原廠配置（0 項變更），點擊仍可自動選船。`;
   }
-  $("erkul-modal-backdrop").classList.remove("hidden");
+  openDialog($("erkul-modal-backdrop"));
 }
 
 // Persist last edited ship & build in localStorage
@@ -1060,10 +1171,10 @@ async function init() {
 
     // Erkul Bookmarklet Export modal & controls
     $("btn-open-erkul").onclick = openErkulModal;
-    $("btn-close-erkul").onclick = () => $("erkul-modal-backdrop").classList.add("hidden");
-    $("btn-close-erkul-2").onclick = () => $("erkul-modal-backdrop").classList.add("hidden");
+    $("btn-close-erkul").onclick = () => closeDialog($("erkul-modal-backdrop"));
+    $("btn-close-erkul-2").onclick = () => closeDialog($("erkul-modal-backdrop"));
     $("erkul-modal-backdrop").onclick = (e) => {
-      if (e.target === $("erkul-modal-backdrop")) $("erkul-modal-backdrop").classList.add("hidden");
+      if (e.target === $("erkul-modal-backdrop")) closeDialog($("erkul-modal-backdrop"));
     };
     $("btn-copy-bookmarklet-code").onclick = async () => {
       if (!(await copyTextToClipboard(buildErkulBookmarkletHref()))) return;
