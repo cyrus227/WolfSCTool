@@ -209,6 +209,21 @@
   var lastSummaryJson = '';
   var pendingSummary = null;
 
+  // Contracts tab: collapse the Wolf MFD column while disconnected so the
+  // log-derived tables get the full width; restore it on connect.
+  function applyMfdOfflineState() {
+    var grid = document.querySelector('.contracts-income-grid');
+    if (grid) grid.classList.toggle('mfd-offline', !connected);
+    var strip = document.getElementById('wolf-mfd-offline-strip');
+    if (strip) strip.classList.toggle('hidden', connected);
+  }
+  var offlineConnectBtn = document.getElementById('btn-mfd-offline-connect');
+  if (offlineConnectBtn) offlineConnectBtn.addEventListener('click', function () {
+    var tabBtn = document.querySelector('.tab-btn[data-tab="wolf-mfd"]');
+    if (tabBtn) tabBtn.click();
+  });
+  applyMfdOfflineState();
+
   function clearChildren(node) {
     if (node) while (node.firstChild) node.removeChild(node.firstChild);
   }
@@ -309,7 +324,7 @@
     if (hint) hint.textContent = '';
     rows.forEach(function (r) {
       var tr = document.createElement('tr');
-      if (r.isExcluded) tr.style.opacity = '0.45';
+      if (r.isExcluded) tr.className = 'row-excluded';
       var tdName = document.createElement('td');
       var nameInfo = lookupContractName(r.c.name);
       var strong = document.createElement('strong');
@@ -492,8 +507,16 @@
       btn.addEventListener('click', function () { selectBlackbox(r.id); });
       tdBtn.appendChild(btn);
       tr.appendChild(tdBtn);
+      tr.tabIndex = 0;
       tr.addEventListener('click', function (e) {
         if (e.target !== btn) selectBlackbox(r.id);
+      });
+      tr.addEventListener('keydown', function (e) {
+        if (e.target !== tr) return; // inner button keeps its native activation
+        if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+          e.preventDefault();
+          selectBlackbox(r.id);
+        }
       });
       body.appendChild(tr);
     });
@@ -692,6 +715,7 @@
 
   function setOffline(text) {
     connected = false;
+    applyMfdOfflineState();
     setConnectExpanded(true); // 未連線展開連線區
     if (statusEl) statusEl.textContent = text;
     if (detailEl) detailEl.textContent = '';
@@ -703,6 +727,7 @@
   function renderState(state) {
     if (!connected) setConnectExpanded(false); // 連線成功摺疊（只在轉換時，之後手動展開保留）
     connected = true;
+    applyMfdOfflineState();
     var shard = (state && state.shard) || {};
     var auec = (state && state.auec) || {};
     var region = shard.region || '--';

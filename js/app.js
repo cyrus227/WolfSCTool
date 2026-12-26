@@ -240,7 +240,7 @@ async function syncFileList(fileDescriptors, { fullRescan = false, forceCatalogs
 
     const sec = ((performance.now() - t0) / 1000).toFixed(2);
     const locNote = locIndex && locIndex.mappedContracts > 0
-      ? `｜🌐 語言包 ${locIndex.lang}（對照 ${locIndex.mappedContracts} 任務）`
+      ? `｜語言包 ${locIndex.lang}（對照 ${locIndex.mappedContracts} 任務）`
       : "";
     if (!silent || newlyParsed > 0) {
       showToast(
@@ -332,7 +332,7 @@ async function connectDirectory(pickNew = false) {
     }
     if (!skipFolderGuide) {
       $("chk-skip-guide").checked = false;
-      $("modal-folder-guide").classList.remove("hidden");
+      openFolderGuide();
       return;
     }
     await openNativeFolderPicker();
@@ -398,7 +398,33 @@ $("bp-category-select").addEventListener("change", (e) => { ui.bpCategoryFilter 
 $("btn-connect").addEventListener("click", () => connectDirectory(Boolean(dirHandle && $("btn-sync").classList.contains("hidden") === false)));
 $("btn-banner-action").addEventListener("click", () => connectDirectory(false));
 
-const closeFolderGuide = () => $("modal-folder-guide").classList.add("hidden");
+function openFolderGuide() {
+  const dialog = $("modal-folder-guide");
+  if (!dialog || dialog.open) return;
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.classList.add("mfd-dialog-fallback");
+    dialog.setAttribute("open", "");
+  }
+}
+function closeFolderGuide() {
+  const dialog = $("modal-folder-guide");
+  if (!dialog) return;
+  if (dialog.open && typeof dialog.close === "function") dialog.close();
+  dialog.classList.remove("mfd-dialog-fallback");
+  dialog.removeAttribute("open");
+}
+$("modal-folder-guide").addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeFolderGuide();
+});
+$("modal-folder-guide").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && $("modal-folder-guide").classList.contains("mfd-dialog-fallback")) {
+    e.preventDefault();
+    closeFolderGuide();
+  }
+});
+$("btn-lang-toggle")?.addEventListener("click", () => showToast("English translation coming in M2", "warn"));
 $("btn-close-guide").addEventListener("click", closeFolderGuide);
 $("btn-guide-cancel").addEventListener("click", closeFolderGuide);
 $("btn-guide-proceed").addEventListener("click", async () => {

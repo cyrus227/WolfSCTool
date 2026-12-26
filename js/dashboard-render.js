@@ -215,7 +215,7 @@ export function createDashboardRenderer(ctx) {
     const hourly = totalHours > 0 ? Math.round(totalEstAuec / totalHours) : 0;
     $("kpi-ct-auec").textContent = totalEstAuec.toLocaleString("en-US");
     $("kpi-ct-hourly").textContent = hourly.toLocaleString("en-US");
-    const locTag = locIndex && locIndex.mappedContracts > 0 ? ` · 🌐 ${locIndex.lang}` : "";
+    const locTag = locIndex && locIndex.mappedContracts > 0 ? ` · 語言包 ${locIndex.lang}` : "";
     $("kpi-ct-matched").textContent = ct.completedCount > 0
       ? `已比對 ${matchedCompleted} / ${ct.completedCount} 筆完成合約 · scmdb.net${locTag}`
       : `來源 scmdb.net${locTag}`;
@@ -234,7 +234,7 @@ export function createDashboardRenderer(ctx) {
           const rw = getReward(c.title, c.enTitle);
           const subtotal = rw.matched && c.completed > 0 ? rw.unit * c.completed : 0;
           const hint = rw.isCustom
-            ? `<span class="meta-sub" style="margin:0;color:#fde68a;">自訂（清除還原）</span>`
+            ? `<span class="meta-sub amber" style="margin:0;">自訂（清除還原）</span>`
             : (rw.isRange
                 ? `<span class="meta-sub" style="margin:0;">區間 ${rw.min.toLocaleString("en-US")}–${rw.max.toLocaleString("en-US")}</span>`
                 : (rw.matched ? `<span class="meta-sub" style="margin:0;">scmdb 精準值</span>` : `<span class="meta-sub" style="margin:0;">未匹配（可自訂）</span>`));
@@ -247,7 +247,7 @@ export function createDashboardRenderer(ctx) {
           return `<tr>
             <td${titleAttr}><strong>${escapeHtml(originalTitle)}</strong></td>
             <td class="mono">${c.accepted}</td>
-            <td class="mono" style="color:#86efac;">${c.completed}</td>
+            <td class="mono green">${c.completed}</td>
             <td class="mono" style="color:var(--text-muted);">${c.failed}</td>
             <td>${bpBadge}</td>
             <td style="text-align:right;">
@@ -256,7 +256,7 @@ export function createDashboardRenderer(ctx) {
                 ${hint}
               </div>
             </td>
-            <td class="mono" style="text-align:right;color:${subtotal > 0 ? "#fde68a" : "var(--text-muted)"};">${subtotal > 0 ? subtotal.toLocaleString("en-US") : "--"}</td>
+            <td class="mono ${subtotal > 0 ? "amber" : ""}" style="text-align:right;${subtotal > 0 ? "" : "color:var(--text-muted);"}">${subtotal > 0 ? subtotal.toLocaleString("en-US") : "--"}</td>
           </tr>`;
         }).join("");
 
