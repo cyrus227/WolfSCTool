@@ -222,16 +222,17 @@ function renderSwapList() {
   const sd = state.swapSort.dir;
   thead.innerHTML = `<tr>${allCols.map((c) => {
     const isSorted = sk === c.key;
+    const ariaSort = isSorted ? (sd === "asc" ? "ascending" : "descending") : "none";
     const arrowPath = isSorted
       ? (sd === "asc" ? '<path d="m6 14 6-6 6 6"/>' : '<path d="m6 10 6 6 6-6"/>')
       : '<path d="m8 9 4-4 4 4M8 15l4 4 4-4"/>';
     const arrow = `<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${arrowPath}</svg>`;
-    const alignStyle = c.align === "right" ? "text-align:right;" : "";
-    return `<th class="th-sort ${isSorted ? "is-sorted" : ""}" data-sort="${c.key}" style="${alignStyle}">${c.label}<span class="th-sort-arrow">${arrow}</span></th>`;
+    const alignClass = c.align === "right" ? " is-right" : "";
+    return `<th class="th-sort${isSorted ? " is-sorted" : ""}${alignClass}" aria-sort="${ariaSort}"><button type="button" class="th-sort-btn${alignClass}" data-sort="${c.key}">${c.label}<span class="th-sort-arrow">${arrow}</span></button></th>`;
   }).join("")}</tr>`;
-  thead.querySelectorAll("th[data-sort]").forEach((th) => {
-    th.onclick = () => {
-      const k = th.dataset.sort;
+  thead.querySelectorAll("button[data-sort]").forEach((btn) => {
+    btn.onclick = () => {
+      const k = btn.dataset.sort;
       const colDef = allCols.find((x) => x.key === k);
       if (state.swapSort.key === k) {
         state.swapSort.dir = state.swapSort.dir === "asc" ? "desc" : "asc";

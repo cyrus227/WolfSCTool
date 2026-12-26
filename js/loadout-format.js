@@ -41,24 +41,28 @@ export function gradeBadgeHtml(grade) {
   return `<span class="grade-badge grade-${letter.toLowerCase()}" title="Grade ${letter}">${letter}</span>`;
 }
 
+const ICON_SHOP_SVG = `<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2 3h3l2.6 12.5a2 2 0 0 0 2 1.5h8.9a2 2 0 0 0 2-1.6L22 7H6"/><circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/></svg>`;
+const ICON_LOOT_SVG = `<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2.5 3.5 7v10L12 21.5 20.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>`;
+const ICON_WRENCH_SVG = `<svg class="icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4l-5.8 5.8a1.8 1.8 0 0 0 2.6 2.6l5.8-5.8a4 4 0 0 0 5.4-5.4l-2.3 2.3-2.6-2.6z"/></svg>`;
+
 export function sourceIconHtml(item) {
   if (!item) return `<span class="src-icon-spacer" aria-hidden="true"></span>`;
   if (item.buyable) {
-    return `<span class="src-icon src-icon-shop" title="${escapeAttr(t("loadout.srcShopTitle"))}">🛒</span>`;
+    return `<span class="src-icon src-icon-shop" title="${escapeAttr(t("loadout.srcShopTitle"))}">${ICON_SHOP_SVG}</span>`;
   }
   if (!isItemLootable(item)) {
     return `<span class="src-icon-spacer" aria-hidden="true"></span>`;
   }
   const badges = getItemSourceBadges(item);
   const detail = badges.map((b) => b.label).join(" / ") || t("loadout.srcLoot");
-  return `<span class="src-icon src-icon-loot" title="${escapeAttr(t("loadout.srcLootTitle", { detail }))}">📦</span>`;
+  return `<span class="src-icon src-icon-loot" title="${escapeAttr(t("loadout.srcLootTitle", { detail }))}">${ICON_LOOT_SVG}</span>`;
 }
 
 export function craftWrenchHtml(item) {
   if (!item?.craftable) return "";
   const url = getFleetYardsBlueprintUrl(item);
-  if (!url) return `<span class="craft-wrench" title="${escapeAttr(t("loadout.craftTitle"))}">🔧</span>`;
-  return `<a class="craft-wrench" href="${url}" target="_blank" rel="noopener noreferrer" title="${escapeAttr(t("loadout.craftLinkTitle"))}">🔧</a>`;
+  if (!url) return `<span class="craft-wrench" title="${escapeAttr(t("loadout.craftTitle"))}">${ICON_WRENCH_SVG}</span>`;
+  return `<a class="craft-wrench" href="${url}" target="_blank" rel="noopener noreferrer" title="${escapeAttr(t("loadout.craftLinkTitle"))}" aria-label="${escapeAttr(t("loadout.craftLinkTitle"))}">${ICON_WRENCH_SVG}</a>`;
 }
 
 export function craftWrenchSlotHtml(item) {

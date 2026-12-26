@@ -1,5 +1,14 @@
 import { db } from "./db.js";
 import { exportUnifiedBackup, importUnifiedBackup, formatBackupSummary, downloadBackupJson } from "./backup.js";
+import {
+  MOBILE_SNAPSHOT_META_KEY,
+  buildSyncUrl,
+  extractSyncTokenFromHash,
+  decodeSyncPayload,
+  applyMobileSyncPayload,
+  applyMobileSnapshotToData
+} from "./mobile-sync.js";
+import { renderQrSvg } from "./qr.js";
 import { SCHEMA_VERSION, parseSingleLogFile, buildDashboardData } from "./parser.js";
 import { loadOrFetchCatalogs, importCustomBlueprints } from "./catalogs.js";
 import { readLocalizationFromDirHandle, readLocalizationFromFileList, buildLocalizationIndex } from "./localization.js";
@@ -24,6 +33,7 @@ let overrides = {
   manualBlueprints: {},
   contractRewards: {}
 };
+let mobileSnapshot = null;
 let cachedFileEntries = [];
 let bpCatalog = null;
 let contractRewardsCatalog = null;
@@ -77,6 +87,9 @@ async function saveOverrides() {
 
 function rebuildAndRender(syncStats) {
   DATA = buildDashboardData(cachedFileEntries, bpCatalog, overrides, syncStats || {}, locIndex);
+  if (mobileSnapshot && !cachedFileEntries.length) {
+    applyMobileSnapshotToData(DATA, mobileSnapshot);
+  }
   renderer.renderAll();
 }
 
@@ -362,11 +375,30 @@ const renderer = createDashboardRenderer({
 });
 
 // ---------- Event Listeners ----------
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    activeTab = btn.dataset.tab;
-    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${activeTab}`));
+const tabButtons = Array.from(document.querySelectorAll(".tab-btn"));
+function activateTab(btn) {
+  activeTab = btn.dataset.tab;
+  tabButtons.forEach((b) => {
+    const isActive = b === btn;
+    b.classList.toggle("active", isActive);
+    b.setAttribute("aria-selected", isActive ? "true" : "false");
+    b.tabIndex = isActive ? 0 : -1;
+  });
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${activeTab}`));
+}
+tabButtons.forEach((btn, idx) => {
+  btn.addEventListener("click", () => activateTab(btn));
+  btn.addEventListener("keydown", (e) => {
+    let nextIdx = -1;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabButtons.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabButtons.length) % tabButtons.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = tabButtons.length - 1;
+    if (nextIdx >= 0) {
+      e.preventDefault();
+      activateTab(tabButtons[nextIdx]);
+      tabButtons[nextIdx].focus();
+    }
   });
 });
 
@@ -506,6 +538,74 @@ $("btn-export-backup").addEventListener("click", async () => {
 });
 
 $("btn-import-backup").addEventListener("click", () => $("file-import-backup").click());
+
+// Mobile QR Sync modal (100% static compressed URL hash)
+let currentSyncUrl = "";
+function openSyncQrDialog() {
+  const dialog = $("modal-mobile-sync");
+  if (!dialog || dialog.open) return;
+  if (typeof dialog.showModal === "function") {
+    dialog.showModal();
+  } else {
+    dialog.classList.add("mfd-dialog-fallback");
+    dialog.setAttribute("open", "");
+  }
+}
+function closeSyncQrDialog() {
+  const dialog = $("modal-mobile-sync");
+  if (!dialog) return;
+  if (dialog.open && typeof dialog.close === "function") dialog.close();
+  dialog.classList.remove("mfd-dialog-fallback");
+  dialog.removeAttribute("open");
+}
+$("btn-close-sync-qr")?.addEventListener("click", closeSyncQrDialog);
+$("btn-close-sync-qr-2")?.addEventListener("click", closeSyncQrDialog);
+$("modal-mobile-sync")?.addEventListener("click", (e) => {
+  if (e.target === e.currentTarget) closeSyncQrDialog();
+});
+$("btn-copy-sync-link")?.addEventListener("click", async () => {
+  if (!currentSyncUrl) return;
+  try {
+    await navigator.clipboard.writeText(currentSyncUrl);
+    showToast(t("sync.copied"), "ok");
+  } catch {
+    window.prompt(t("sync.copyLink"), currentSyncUrl);
+  }
+});
+$("btn-sync-phone")?.addEventListener("click", async () => {
+  try {
+    const res = await buildSyncUrl({
+      baseUrl: location.href,
+      data: DATA,
+      bpCatalog,
+      overrides
+    });
+    currentSyncUrl = res.url;
+    const svgWrap = $("sync-qr-svg-wrap");
+    const metaEl = $("sync-qr-meta");
+    const warnEl = $("sync-qr-warn");
+    const kb = (res.byteLength / 1024).toFixed(2);
+    if (res.exceedsQrLimit) {
+      svgWrap.innerHTML = "";
+      metaEl.textContent = `${kb} KB`;
+      warnEl.textContent = t("sync.tooLargeWarn");
+      warnEl.classList.remove("hidden");
+    } else {
+      const qr = renderQrSvg(res.url);
+      svgWrap.innerHTML = qr.svg;
+      metaEl.textContent = t("sync.meta", { kb, ver: qr.version });
+      if (res.trimmedSaved) {
+        warnEl.textContent = t("sync.trimmedWarn");
+        warnEl.classList.remove("hidden");
+      } else {
+        warnEl.classList.add("hidden");
+      }
+    }
+    openSyncQrDialog();
+  } catch (err) {
+    showToast(t("sync.failed", { msg: err.message }), "err");
+  }
+});
 $("file-import-backup").addEventListener("change", async (e) => {
   const f = e.target.files[0];
   if (!f) return;
@@ -573,6 +673,28 @@ async function init() {
   const tmpDash = buildDashboardData(cachedFileEntries, null, overrides, lastStats);
   const catRes = await loadOrFetchCatalogs(tmpDash.meta.versionKey, false);
   bpCatalog = catRes.bpCatalog;
+
+  // Check incoming #sync=v1.<token> hash from QR code scan
+  const incomingToken = extractSyncTokenFromHash(location.hash);
+  if (incomingToken) {
+    try {
+      const payload = await decodeSyncPayload(incomingToken);
+      const { stats, updatedOverrides } = await applyMobileSyncPayload(payload, {
+        bpCatalog,
+        dbApi: db
+      });
+      if (updatedOverrides) overrides = updatedOverrides;
+      history.replaceState(null, "", location.pathname + location.search);
+      showToast(t("sync.received", {
+        bp: stats.blueprintsLog + stats.blueprintsManual,
+        cart: stats.cartCount,
+        saved: stats.savedCount
+      }), "ok");
+    } catch (err) {
+      showToast(t("sync.failed", { msg: err.message }), "err");
+    }
+  }
+  mobileSnapshot = await db.getMeta(MOBILE_SNAPSHOT_META_KEY);
 
   rebuildAndRender(lastStats);
   loadBuildInfo();

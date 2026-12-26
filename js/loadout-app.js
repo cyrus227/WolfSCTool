@@ -22,11 +22,19 @@ import { createRuleModalController } from "./loadout-rule-modal.js";
 import { createCartSavedController } from "./loadout-cart-saved.js";
 import { createCompareModalController } from "./loadout-compare.js";
 import { exportUnifiedBackup, importUnifiedBackup, formatBackupSummary, downloadBackupJson } from "./backup.js";
+import { db } from "./db.js";
+import {
+  buildSyncUrl,
+  extractSyncTokenFromHash,
+  decodeSyncPayload,
+  applyMobileSyncPayload
+} from "./mobile-sync.js";
+import { renderQrSvg } from "./qr.js";
 
 const $ = (id) => document.getElementById(id);
 const iconSvg = (paths) =>
   `<svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${paths}</svg>`;
-const ICON_GEAR = iconSvg('<circle cx="12" cy="12" r="3.2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1"/>');
+const ICON_GEAR = iconSvg('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>');
 const ICON_ZAP = iconSvg('<path d="M13 2 4.5 13.5H11L9.5 22 19 10h-6.5z"/>');
 const ICON_LOCK = iconSvg('<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>');
 const ICON_POWER = iconSvg('<path d="M12 2.5v9"/><path d="M18.4 6.6a8 8 0 1 1-12.8 0"/>');
@@ -319,10 +327,12 @@ function renderShipDropdown(query = "") {
       div.setAttribute("aria-selected", "false");
       div.className = "ship-opt";
       div.innerHTML = `<span><strong>${escapeAttr(sh.name)}</strong></span><span class="ship-opt-meta">S${sh.size} · ${escapeAttr(sh.role || "--")} · ${sh.cargo || 0} SCU</span>`;
-      div.onmousedown = (e) => {
-        e.preventDefault();
+      div.addEventListener("pointerdown", (e) => {
+        if (e.pointerType === "mouse" && e.button === 0) e.preventDefault();
+      });
+      div.addEventListener("click", () => {
         selectShip(sh);
-      };
+      });
       div.onmouseenter = () => setShipActiveIndex(idx);
       dd.appendChild(div);
     });
@@ -881,7 +891,7 @@ function renderPowerAndKpis() {
       const title = isMerged
         ? t("loadout.pipMergedTitle", { label: lbl, acc, max: maxP, span })
         : `${lbl} ${acc}/${maxP}`;
-      segs += `<span class="pip-seg ${isOn ? row.color : ""} ${isMerged ? "is-merged" : ""}" style="height:${hPx}px;" data-key="${row.key}" data-val="${acc}" data-prev="${prevVal}" title="${title}"></span>`;
+      segs += `<span class="pip-seg ${isOn ? row.color : ""} ${isMerged ? "is-merged" : ""}" style="height:${hPx}px;--pip-span:${span};" data-key="${row.key}" data-val="${acc}" data-prev="${prevVal}" title="${title}"></span>`;
     }
     const rowName = row.label.replace("\n", " ");
     col.innerHTML = `
@@ -892,7 +902,7 @@ function renderPowerAndKpis() {
         <button type="button" class="pip-step-btn" data-step="1" aria-label="${escapeAttr(t("loadout.pipIncrease", { label: rowName }))}" ${curP >= maxP ? "disabled" : ""}>+</button>
       </div>
       <button type="button" class="pip-pwr-btn ${curP > 0 ? "is-on" : ""}" data-toggle="${row.key}" title="${escapeAttr(t("loadout.pipToggleTitle"))}" aria-label="${escapeAttr(t("loadout.pipToggleAria", { label: rowName }))}">${ICON_POWER}</button>
-      <div class="pip-label">${row.label.replace("\n", "<br/>")}</div>
+      <div class="pip-label">${row.label.replace("\n", " <br/>")}</div>
     `;
     const flashInsufficient = () => {
       const bar = col.querySelector(".pip-bar");
@@ -1098,6 +1108,19 @@ function loadLastBuild() {
 function bindStaticChrome() {
   const langBtn = $("btn-lang-toggle");
   if (langBtn) langBtn.onclick = () => toggleLang();
+  const topbarEl = document.querySelector("header.topbar");
+  if (topbarEl) {
+    const syncTopbarH = () => {
+      const h = Math.ceil(topbarEl.getBoundingClientRect().height);
+      if (h > 0) document.documentElement.style.setProperty("--topbar-h", `${h}px`);
+    };
+    syncTopbarH();
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(syncTopbarH).observe(topbarEl);
+    } else {
+      window.addEventListener("resize", syncTopbarH);
+    }
+  }
   const retryBtn = $("btn-retry-catalog");
   if (retryBtn) retryBtn.onclick = () => location.reload();
   const bmLink = $("erkul-bookmarklet-link");
@@ -1211,7 +1234,24 @@ async function init() {
         }
       }
     });
-    inp.addEventListener("blur", () => setTimeout(closeShipDropdown, 150));
+    const pickerWrap = inp.closest(".ship-picker-wrap");
+    let dropdownInteracting = false;
+    $("ship-dropdown").addEventListener("pointerdown", () => {
+      dropdownInteracting = true;
+    });
+    document.addEventListener("pointerdown", (e) => {
+      if (pickerWrap && !pickerWrap.contains(e.target)) closeShipDropdown();
+    });
+    inp.addEventListener("blur", (e) => {
+      if (dropdownInteracting) {
+        dropdownInteracting = false;
+        return;
+      }
+      if (pickerWrap && e.relatedTarget && pickerWrap.contains(e.relatedTarget)) return;
+      setTimeout(() => {
+        if (!dropdownInteracting && document.activeElement !== inp) closeShipDropdown();
+      }, 150);
+    });
 
     $("btn-auto-build").onclick = applyAutoBuild;
     $("btn-reset-stock").onclick = resetStock;
@@ -1324,6 +1364,92 @@ async function init() {
           e.target.value = "";
         }
       };
+    }
+
+    // Mobile QR Sync modal & incoming hash handler
+    let currentSyncUrl = "";
+    const syncDlg = $("modal-mobile-sync");
+    const openSyncQrDialog = () => {
+      if (!syncDlg || syncDlg.open) return;
+      if (typeof syncDlg.showModal === "function") syncDlg.showModal();
+      else { syncDlg.classList.add("mfd-dialog-fallback"); syncDlg.setAttribute("open", ""); }
+    };
+    const closeSyncQrDialog = () => {
+      if (!syncDlg) return;
+      if (syncDlg.open && typeof syncDlg.close === "function") syncDlg.close();
+      syncDlg.classList.remove("mfd-dialog-fallback");
+      syncDlg.removeAttribute("open");
+    };
+    if ($("btn-close-sync-qr")) $("btn-close-sync-qr").onclick = closeSyncQrDialog;
+    if ($("btn-close-sync-qr-2")) $("btn-close-sync-qr-2").onclick = closeSyncQrDialog;
+    if (syncDlg) syncDlg.onclick = (e) => { if (e.target === e.currentTarget) closeSyncQrDialog(); };
+    if ($("btn-copy-sync-link")) {
+      $("btn-copy-sync-link").onclick = async () => {
+        if (!currentSyncUrl) return;
+        try {
+          await navigator.clipboard.writeText(currentSyncUrl);
+          showToast(t("sync.copied"));
+        } catch {
+          window.prompt(t("sync.copyLink"), currentSyncUrl);
+        }
+      };
+    }
+    const btnLoSync = $("btn-lo-sync-phone");
+    if (btnLoSync) {
+      btnLoSync.onclick = async () => {
+        try {
+          closeDialog($("saved-modal-backdrop"));
+          const res = await buildSyncUrl({ baseUrl: location.href });
+          currentSyncUrl = res.url;
+          const svgWrap = $("sync-qr-svg-wrap");
+          const metaEl = $("sync-qr-meta");
+          const warnEl = $("sync-qr-warn");
+          const kb = (res.byteLength / 1024).toFixed(2);
+          if (res.exceedsQrLimit) {
+            svgWrap.innerHTML = "";
+            metaEl.textContent = `${kb} KB`;
+            warnEl.textContent = t("sync.tooLargeWarn");
+            warnEl.classList.remove("hidden");
+          } else {
+            const qr = renderQrSvg(res.url);
+            svgWrap.innerHTML = qr.svg;
+            metaEl.textContent = t("sync.meta", { kb, ver: qr.version });
+            if (res.trimmedSaved) {
+              warnEl.textContent = t("sync.trimmedWarn");
+              warnEl.classList.remove("hidden");
+            } else {
+              warnEl.classList.add("hidden");
+            }
+          }
+          openSyncQrDialog();
+        } catch (err) {
+          showToast(t("sync.failed", { msg: err.message }));
+        }
+      };
+    }
+
+    const incomingToken = extractSyncTokenFromHash(location.hash);
+    if (incomingToken) {
+      try {
+        const payload = await decodeSyncPayload(incomingToken);
+        const { stats } = await applyMobileSyncPayload(payload, { dbApi: db });
+        history.replaceState(null, "", location.pathname + location.search);
+        state.rules = loadRules();
+        if (!state.rules.some((r) => r.id === state.activeRuleId)) {
+          state.activeRuleId = state.rules[0]?.id || "pve";
+        }
+        state.savedLoadouts = loadSavedLoadouts();
+        state.cart = loadCart();
+        cartSaved.updateSavedBadge();
+        cartSaved.updateCartBadge();
+        showToast(t("sync.received", {
+          bp: stats.blueprintsLog + stats.blueprintsManual,
+          cart: stats.cartCount,
+          saved: stats.savedCount
+        }));
+      } catch (err) {
+        showToast(t("sync.failed", { msg: err.message }));
+      }
     }
 
     renderPresets();

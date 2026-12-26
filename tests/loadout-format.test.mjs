@@ -65,12 +65,15 @@ assert.equal(gradeBadgeHtml(9), "");
 test("sourceIconHtml: spacer / shop / loot branches", () => {
 const spacer = `<span class="src-icon-spacer" aria-hidden="true"></span>`;
 assert.equal(sourceIconHtml(null), spacer);
-assert.equal(sourceIconHtml({ buyable: true}), `<span class="src-icon src-icon-shop" title="遊戲內商店可購">🛒</span>`);
+const shop = sourceIconHtml({ buyable: true});
+assert.match(shop, /src-icon src-icon-shop/);
+assert.match(shop, /title="遊戲內商店可購"/);
+assert.match(shop, /<svg\b/);
 // Craftable-only item with no known drop pool is not lootable.
 assert.equal(sourceIconHtml({ name: "ZZZ Unknown Widget", craftable: true}), spacer);
 const loot = sourceIconHtml({ name: "FR-66"});
 assert.match(loot, /src-icon src-icon-loot/);
-assert.match(loot, /📦/);
+assert.match(loot, /<svg\b/);
 assert.match(loot, /非商店／掉落取得：/);
 });
 
@@ -79,7 +82,7 @@ assert.equal(craftWrenchHtml(null), "");
 assert.equal(craftWrenchHtml({ craftable: false}), "");
 const linked = craftWrenchHtml({ craftable: true, fyBpSlug: "fr-66"});
 assert.match(linked, /href="https:\/\/fleetyards\.net\/catalogue\/blueprints\/fr-66\/"/);
-assert.match(linked, /🔧/);
+assert.match(linked, /<svg\b/);
 const searched = craftWrenchHtml({ craftable: true, name: "Foo Bar"});
 assert.match(searched, /blueprints\/\?q=Foo%20Bar/);
 assert.equal(craftWrenchSlotHtml({ craftable: false}), `<span class="src-icon-spacer" aria-hidden="true"></span>`);

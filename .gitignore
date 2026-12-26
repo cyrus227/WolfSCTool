@@ -8,8 +8,10 @@ Thumbs.db
 *.pem
 *.key
 .collab/
+.impeccable/audit/
 .impeccable/critique/
 .impeccable/config.local.json
+.impeccable/hook.cache.json
 *.proto
 *.local
 Game.log
