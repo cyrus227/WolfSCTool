@@ -91,7 +91,9 @@ function renderHeadroom(preview = null, previewName = "") {
     { label: "EM", val: base.sim.estEm, pVal: preview?.sim.estEm, fmt: (v) => fmtNum(v), goodUp: false },
     { label: "IR", val: base.sim.estIr, pVal: preview?.sim.estIr, fmt: (v) => fmtNum(v), goodUp: false }
   ];
-  if (cat === "WeaponGun" || cat === "Missile" || cat === "MissileLauncher") {
+  if (cat === "Missile" || cat === "MissileLauncher") {
+    items.push({ label: "飛彈傷害", val: base.stats.missileDmg, pVal: preview?.stats.missileDmg, fmt: (v) => fmtNum(v), goodUp: true });
+  } else if (cat === "WeaponGun") {
     items.push({ label: "DPS", val: base.stats.sustainedDps, pVal: preview?.stats.sustainedDps, fmt: (v) => fmtNum(v), goodUp: true });
   } else if (cat === "Shield") {
     items.push({ label: "Shield HP", val: base.stats.shieldHp, pVal: preview?.stats.shieldHp, fmt: (v) => fmtNum(v), goodUp: true });
@@ -179,7 +181,6 @@ function openSwapModal(slot, isMissile) {
       : "移除此冷卻器（留空）";
   headroomBase = computeMetrics(state.slots);
   renderSwapList();
-  renderHeadroom();
   openDialog($("swap-modal-backdrop"));
 }
 

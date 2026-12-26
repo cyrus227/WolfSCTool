@@ -126,13 +126,46 @@ function closeDialog(el) {
 }
 
 // Toast lives in the top layer via popover="manual" so Undo actions stay
-// visible/clickable above native <dialog> modals. Plain calls keep the
-// original 2800ms behaviour; { onUndo } renders a 5s Undo button.
+// visible above native <dialog> modals. A modal <dialog> also makes every
+// node outside it inert (top-layer popovers included), so while a dialog is
+// open the toast element is temporarily moved inside the top-most open
+// dialog and returned to its original parent on dismiss / dialog close.
+// Plain calls keep the original 2800ms behaviour; { onUndo } renders a 5s
+// Undo button.
+function topOpenDialog() {
+  if (typeof document.querySelectorAll !== "function") return null;
+  const open = document.querySelectorAll("dialog[open]");
+  return open.length ? open[open.length - 1] : null;
+}
+function placeToast(el) {
+  if (!showToast._home) showToast._home = el.parentNode || document.body;
+  const host = topOpenDialog() || showToast._home;
+  if (host && el.parentNode !== host) host.appendChild(el);
+}
 function showToast(msg, opts = {}) {
   const el = $("lo-toast");
   if (!el) return;
   const { undoLabel = "復原", onUndo = null, durationMs = null } = opts || {};
   clearTimeout(showToast._t);
+  if (!showToast._closeWatch && typeof document.querySelectorAll === "function") {
+    showToast._closeWatch = true;
+    document.querySelectorAll("dialog").forEach((dlg) => {
+      dlg.addEventListener("close", () => {
+        // Dialog closed while the toast was hosted inside it: re-home the
+        // toast (or move it into the next open dialog) and re-show it so
+        // the Undo button stays visible and interactive.
+        if (el.parentNode === dlg && !el.classList.contains("hidden")) {
+          if (typeof el.hidePopover === "function") {
+            try { el.hidePopover(); } catch {}
+          }
+          placeToast(el);
+          if (typeof el.showPopover === "function") {
+            try { el.showPopover(); } catch {}
+          }
+        }
+      });
+    });
+  }
   el.textContent = "";
   const text = document.createElement("span");
   text.textContent = msg;
@@ -142,6 +175,9 @@ function showToast(msg, opts = {}) {
     el.classList.add("hidden");
     if (typeof el.hidePopover === "function") {
       try { el.hidePopover(); } catch {}
+    }
+    if (showToast._home && el.parentNode !== showToast._home) {
+      showToast._home.appendChild(el);
     }
   };
   if (typeof onUndo === "function") {
@@ -157,6 +193,10 @@ function showToast(msg, opts = {}) {
     el.appendChild(btn);
   }
   el.classList.remove("hidden");
+  if (typeof el.hidePopover === "function") {
+    try { el.hidePopover(); } catch {}
+  }
+  placeToast(el);
   if (typeof el.showPopover === "function") {
     try { el.showPopover(); } catch {}
   }

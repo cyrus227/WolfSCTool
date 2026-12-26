@@ -72,7 +72,7 @@ export function createRuleModalController(ctx) {
     if (btn) {
       btn.textContent = "還原預設";
       btn.classList.remove("is-armed");
-      delete btn.dataset.armed;
+      if (btn.dataset) delete btn.dataset.armed;
     }
   }
 
