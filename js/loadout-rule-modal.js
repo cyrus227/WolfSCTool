@@ -1,7 +1,9 @@
 import {
   saveRules, resetDefaultRules, cloneRule,
-  SOURCE_OPTIONS, ALL_SOURCE_IDS, PRIORITY_LABELS, normalizeAllowedSources
+  SOURCE_OPTIONS, ALL_SOURCE_IDS, normalizeAllowedSources,
+  getSourceLabel, getPriorityLabel, getPresetDisplayName
 } from "./loadout-rules.js";
+import { t, LANG_CHANGED_EVENT } from "./i18n.js";
 
 export const RULE_SECTION_TITLES = {
   weapons: "武器系統規則",
@@ -52,6 +54,14 @@ function closeDialog(el) {
   }
 }
 
+// Localized section title; RULE_SECTION_TITLES itself stays the static
+// zh-Hant contract existing tests assert.
+function getRuleSectionTitle(section) {
+  return section && RULE_SECTION_TITLES[section]
+    ? t(`loadout.rule.section.${section}`)
+    : null;
+}
+
 const RULE_TAB_BY_SECTION = {
   shopping: "sources_shop",
   weapons: "weapons_missiles",
@@ -63,6 +73,7 @@ const RULE_TAB_BY_SECTION = {
 export function createRuleModalController(ctx) {
   const { state, $, getActiveRule, renderPresets, applyAutoBuild, showToast } = ctx;
   let activeRuleTab = "sources_shop";
+  let currentRuleSection = null;
   let resetArmTimer = null;
   const cloneJson = (v) => JSON.parse(JSON.stringify(v));
   function disarmReset() {
@@ -70,7 +81,7 @@ export function createRuleModalController(ctx) {
     resetArmTimer = null;
     const btn = $("btn-rule-reset");
     if (btn) {
-      btn.textContent = "還原預設";
+      btn.textContent = t("loadout.ruleReset");
       btn.classList.remove("is-armed");
       if (btn.dataset) delete btn.dataset.armed;
     }
@@ -84,10 +95,10 @@ function renderPriorityEditor() {
     const div = document.createElement("div");
     div.className = "prio-item";
     div.innerHTML = `
-      <span>${idx + 1}. ${PRIORITY_LABELS[k] || k}</span>
+      <span>${idx + 1}. ${getPriorityLabel(k)}</span>
       <div class="prio-btns">
-        <button type="button" class="prio-btn" data-dir="-1" aria-label="上移" ${idx === 0 ? "disabled" : ""}><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 14 6-6 6 6"/></svg></button>
-        <button type="button" class="prio-btn" data-dir="1" aria-label="下移" ${idx === state.editPrio.length - 1 ? "disabled" : ""}><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 10 6 6 6-6"/></svg></button>
+        <button type="button" class="prio-btn" data-dir="-1" aria-label="${t("loadout.rule.moveUp")}" ${idx === 0 ? "disabled" : ""}><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 14 6-6 6 6"/></svg></button>
+        <button type="button" class="prio-btn" data-dir="1" aria-label="${t("loadout.rule.moveDown")}" ${idx === state.editPrio.length - 1 ? "disabled" : ""}><svg class="icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m6 10 6 6 6-6"/></svg></button>
       </div>
     `;
     div.querySelectorAll(".prio-btn").forEach((b) => {
@@ -105,12 +116,16 @@ function renderPriorityEditor() {
 
 function renderSourcesChecklist(selectedList) {
   const wrap = $("rf-sources-checklist");
-  const selected = new Set(normalizeAllowedSources(selectedList));
+  // Preserve an explicitly empty checklist (all unchecked) across a live
+  // language re-render; only legacy non-array input goes through normalize.
+  const selected = Array.isArray(selectedList)
+    ? new Set(selectedList.filter((id) => SOURCE_OPTIONS.some((o) => o.id === id)))
+    : new Set(normalizeAllowedSources(selectedList));
   wrap.innerHTML = "";
   for (const opt of SOURCE_OPTIONS) {
     const lbl = document.createElement("label");
     lbl.className = "rule-check";
-    lbl.innerHTML = `<input type="checkbox" value="${opt.id}" ${selected.has(opt.id) ? "checked" : ""} /> <span>${opt.label}</span>`;
+    lbl.innerHTML = `<input type="checkbox" value="${opt.id}" ${selected.has(opt.id) ? "checked" : ""} /> <span>${getSourceLabel(opt.id)}</span>`;
     wrap.appendChild(lbl);
   }
 }
@@ -154,12 +169,21 @@ function applyRuleModalSectionFilter(section = null) {
   if (openFullBtn) openFullBtn.classList.toggle("hidden", !isSection);
 }
 
+function refreshRuleModalTitle() {
+  const r = getActiveRule();
+  const secTitle = getRuleSectionTitle(currentRuleSection);
+  const name = getPresetDisplayName(r);
+  $("rule-modal-title").textContent = secTitle
+    ? t("loadout.rule.titleSection", { section: secTitle, name })
+    : t("loadout.rule.title", { name });
+}
+
 function openRuleModal(createNew = false, section = null) {
   let r = getActiveRule();
   if (createNew) {
     const copy = cloneRule(r);
     copy.id = `custom_${Date.now()}`;
-    copy.name = `${r.name} (自訂)`;
+    copy.name = t("loadout.rule.customSuffix", { name: getPresetDisplayName(r) });
     copy.builtin = false;
     state.rules.push(copy);
     state.activeRuleId = copy.id;
@@ -167,10 +191,8 @@ function openRuleModal(createNew = false, section = null) {
     r = copy;
     renderPresets();
   }
-  const secTitle = section && RULE_SECTION_TITLES[section];
-  $("rule-modal-title").textContent = secTitle
-    ? `編輯${secTitle}：${r.name}`
-    : `編輯配裝規則：${r.name}`;
+  currentRuleSection = createNew ? null : section;
+  refreshRuleModalTitle();
   $("rf-name").value = r.name;
   renderSourcesChecklist(r.allowedSources);
   $("rf-weapon").value = r.weaponStrategy;
@@ -229,14 +251,32 @@ function saveRuleFromModal() {
   saveRules(state.rules);
   closeDialog($("rule-modal-backdrop"));
   applyAutoBuild();
-  showToast(`已儲存並套用規則「${r.name}」`);
+  showToast(t("loadout.rule.toastSaved", { name: getPresetDisplayName(r) }));
 }
 
 function bindEvents() {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(LANG_CHANGED_EVENT, () => {
+        const el = $("rule-modal-backdrop");
+        if (!el || !(el.open || !el.classList.contains("hidden"))) return;
+        refreshRuleModalTitle();
+        const checked = typeof document !== "undefined" && typeof document.querySelectorAll === "function"
+          ? [...document.querySelectorAll("#rf-sources-checklist input[type='checkbox']:checked")].map((x) => x.value)
+          : [];
+        const boxes = typeof document !== "undefined" && typeof document.querySelectorAll === "function"
+          ? document.querySelectorAll("#rf-sources-checklist input[type='checkbox']")
+          : [];
+        renderSourcesChecklist(boxes.length ? checked : getActiveRule().allowedSources);
+        if (Array.isArray(state.editPrio) && state.editPrio.length) renderPriorityEditor();
+        const resetBtn = $("btn-rule-reset");
+        if (resetBtn?.dataset?.armed) resetBtn.textContent = t("loadout.rule.resetArmed");
+        else disarmReset();
+      });
+    }
     $("btn-open-rules").onclick = () => openRuleModal(false, null);
     $("btn-rule-open-full").onclick = () => {
-      const r = getActiveRule();
-      $("rule-modal-title").textContent = `編輯配裝規則：${r.name}`;
+      currentRuleSection = null;
+      refreshRuleModalTitle();
       applyRuleModalSectionFilter(null);
     };
     document.querySelectorAll("[data-open-rule-section]").forEach((btn) => {
@@ -276,7 +316,7 @@ function bindEvents() {
       closeDialog($("rule-modal-backdrop"));
       renderPresets();
       applyAutoBuild();
-      showToast("已刪除自訂規則", {
+      showToast(t("loadout.rule.toastDeleted"), {
         onUndo: () => {
           state.rules = cloneJson(snapshot.rules);
           state.activeRuleId = snapshot.activeRuleId;
@@ -290,7 +330,7 @@ function bindEvents() {
       const btn = e.currentTarget;
       if (!btn.dataset.armed) {
         btn.dataset.armed = "1";
-        btn.textContent = "再點一次確認還原";
+        btn.textContent = t("loadout.rule.resetArmed");
         btn.classList.add("is-armed");
         clearTimeout(resetArmTimer);
         resetArmTimer = setTimeout(disarmReset, 4000);
@@ -303,7 +343,7 @@ function bindEvents() {
       closeDialog($("rule-modal-backdrop"));
       renderPresets();
       applyAutoBuild();
-      showToast("已還原所有預設規則", {
+      showToast(t("loadout.rule.toastReset"), {
         onUndo: () => {
           state.rules = cloneJson(snapshot.rules);
           state.activeRuleId = snapshot.activeRuleId;
@@ -326,15 +366,15 @@ function bindEvents() {
       if (!f) return;
       try {
         const parsed = JSON.parse(await f.text());
-        if (!Array.isArray(parsed) || !parsed.length) throw new Error("格式錯誤");
+        if (!Array.isArray(parsed) || !parsed.length) throw new Error(t("loadout.common.invalidFormat"));
         state.rules = parsed;
         state.activeRuleId = parsed[0].id;
         saveRules(state.rules);
         closeDialog($("rule-modal-backdrop"));
         applyAutoBuild();
-        showToast(`已匯入 ${parsed.length} 組規則`);
+        showToast(t("loadout.rule.toastImported", { count: parsed.length }));
       } catch (err) {
-        showToast(`匯入失敗：${err.message}`);
+        showToast(t("loadout.common.toastImportFailed", { msg: err.message }));
       }
       e.target.value = "";
     };

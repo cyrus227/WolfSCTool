@@ -83,6 +83,8 @@ const state = {
   lastWpnEfficiency: 1,
   cart: loadCart(),
   cartGroupBy: "hub", // hub | ship
+  catalogFailed: false,
+  catalogErrorMsg: "",
   savedLoadouts: loadSavedLoadouts(),
   editPrio: []
 };
@@ -1022,7 +1024,10 @@ function renderAll() {
   renderSlots();
 }
 
-function openErkulModal() {
+// Refresh the Erkul modal's dynamic content (diff preview, version
+// banner, bookmarklet href) in the active locale without opening it;
+// used on open and on live language switch while it is open.
+function refreshErkulModal() {
   const payload = buildErkulExportPayload({ ship: state.ship, slots: state.slots, itemMaps: state.itemMaps, rule: getActiveRule(), powerMode: state.powerMode, manualPips: getManualPips() });
   const href = buildErkulBookmarkletHref();
   const linkEl = $("erkul-bookmarklet-link");
@@ -1052,6 +1057,10 @@ function openErkulModal() {
       ? t("loadout.erkulDiffChanges", { ship: payload.ship, count: cnt })
       : t("loadout.erkulDiffStock", { ship: payload.ship });
   }
+}
+
+function openErkulModal() {
+  refreshErkulModal();
   openDialog($("erkul-modal-backdrop"));
 }
 
@@ -1145,6 +1154,12 @@ async function init() {
     renderPatchPills();
     cartSaved.updateCartBadge();
     cartSaved.updateSavedBadge();
+    const erkulEl = $("erkul-modal-backdrop");
+    if (erkulEl && (erkulEl.open || !erkulEl.classList.contains("hidden"))) refreshErkulModal();
+    if (state.catalogFailed) {
+      const errMsgEl = $("lo-catalog-error-msg");
+      if (errMsgEl) errMsgEl.textContent = t("loadout.catalogLoadFailedMsg", { msg: state.catalogErrorMsg });
+    }
   });
   bindStaticChrome();
   try {
@@ -1317,12 +1332,13 @@ async function init() {
     }
   } catch (err) {
     state.catalogFailed = true;
+    state.catalogErrorMsg = err.message;
     setShipDependentDisabled(true);
     $("lo-patch-pill").textContent = t("loadout.loadFailed");
     $("lo-loading-skeleton")?.classList.add("hidden");
     const errBox = $("lo-catalog-error");
     if (errBox) {
-      $("lo-catalog-error-msg").textContent = t("loadout.catalogLoadFailedMsg", { msg: err.message });
+      $("lo-catalog-error-msg").textContent = t("loadout.catalogLoadFailedMsg", { msg: state.catalogErrorMsg });
       errBox.classList.remove("hidden");
     }
   }

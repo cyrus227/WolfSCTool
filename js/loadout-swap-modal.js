@@ -1,4 +1,5 @@
 import { normalizeAllowedSources } from "./loadout-rules.js";
+import { t, LANG_CHANGED_EVENT, localizeSlotLabel } from "./i18n.js";
 import { simulatePower, computeHeadlineStats } from "./loadout-power.js";
 import { getCandidatesForSlot, getRackSpec } from "./loadout-engine.js";
 import {
@@ -85,14 +86,14 @@ function renderHeadroom(preview = null, previewName = "") {
   const slot = state.slots?.find((x) => x.id === state.swapSlotId);
   const cat = state.swapIsMissile ? "Missile" : slot?.category;
   const items = [
-    { label: "剩餘電力 Spare Pips", val: base.sim.spare, pVal: preview?.sim.spare, fmt: (v) => `${fmtNum(v)}p`, goodUp: true },
-    { label: "散熱負載 Cool Load", val: base.sim.coolingLoadPct, pVal: preview?.sim.coolingLoadPct, fmt: (v) => `${fmtNum(v)}%`, goodUp: false },
-    { label: "電容效率 Cap Eff", val: base.stats.wpnEffPct, pVal: preview?.stats.wpnEffPct, fmt: (v) => `${fmtNum(v)}%`, goodUp: true },
+    { label: t("loadout.swap.headroomSpare"), val: base.sim.spare, pVal: preview?.sim.spare, fmt: (v) => `${fmtNum(v)}p`, goodUp: true },
+    { label: t("loadout.swap.headroomCool"), val: base.sim.coolingLoadPct, pVal: preview?.sim.coolingLoadPct, fmt: (v) => `${fmtNum(v)}%`, goodUp: false },
+    { label: t("loadout.swap.headroomCapEff"), val: base.stats.wpnEffPct, pVal: preview?.stats.wpnEffPct, fmt: (v) => `${fmtNum(v)}%`, goodUp: true },
     { label: "EM", val: base.sim.estEm, pVal: preview?.sim.estEm, fmt: (v) => fmtNum(v), goodUp: false },
     { label: "IR", val: base.sim.estIr, pVal: preview?.sim.estIr, fmt: (v) => fmtNum(v), goodUp: false }
   ];
   if (cat === "Missile" || cat === "MissileLauncher") {
-    items.push({ label: "飛彈傷害", val: base.stats.missileDmg, pVal: preview?.stats.missileDmg, fmt: (v) => fmtNum(v), goodUp: true });
+    items.push({ label: t("loadout.swap.headroomMissileDmg"), val: base.stats.missileDmg, pVal: preview?.stats.missileDmg, fmt: (v) => fmtNum(v), goodUp: true });
   } else if (cat === "WeaponGun") {
     items.push({ label: "DPS", val: base.stats.sustainedDps, pVal: preview?.stats.sustainedDps, fmt: (v) => fmtNum(v), goodUp: true });
   } else if (cat === "Shield") {
@@ -154,11 +155,7 @@ function openSwapModal(slot, isMissile) {
   state.swapClassFilter = "all";
   state.swapGradeFilter = "all";
   const cat = isMissile ? "Missile" : slot.category;
-  const sz = isMissile ? slot.missileSize : slot.size;
   state.swapSort = { ...getSwapStatColumns(cat, state.ship).defaultSort };
-  $("swap-modal-title").textContent = isMissile
-    ? `更換飛彈（S${sz} · ${slot.label}）`
-    : `更換 ${slot.label}（S${sz} ${cat}）`;
   $("swap-search").value = "";
   $("swap-source-filter").value = "all";
   const dmgBar = $("swap-wpn-dmg-bar");
@@ -168,25 +165,42 @@ function openSwapModal(slot, isMissile) {
       b.classList.toggle("active", b.dataset.dmg === "all");
     });
   }
-  const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
-  const canRemoveCooler = !isMissile && slot.category === "Cooler" && coolerCount >= 2;
-  const canRemoveWeapon = !isMissile && slot.category === "WeaponGun" && slot.editable;
-  const canRemoveMissile = isMissile && slot.missileEditable !== false;
-  const rmBtn = $("btn-swap-remove");
-  rmBtn.classList.toggle("hidden", !(canRemoveCooler || canRemoveWeapon || canRemoveMissile));
-  rmBtn.textContent = canRemoveMissile
-    ? "卸除此飛彈（留空）"
-    : canRemoveWeapon
-      ? "卸除此武器（留空）"
-      : "移除此冷卻器（留空）";
   headroomBase = computeMetrics(state.slots);
   renderSwapList();
   openDialog($("swap-modal-backdrop"));
 }
 
+// Title + remove-button label/visibility, refreshed on open, on every
+// render, and on live language switch while the drawer is open.
+function refreshSwapChrome(slot) {
+  const isMissile = state.swapIsMissile;
+  const cat = isMissile ? "Missile" : slot.category;
+  const sz = isMissile ? slot.missileSize : slot.size;
+  const titleEl = $("swap-modal-title");
+  if (titleEl) {
+    titleEl.textContent = isMissile
+      ? t("loadout.swap.titleMissile", { size: sz, label: localizeSlotLabel(slot.label) })
+      : t("loadout.swap.title", { label: localizeSlotLabel(slot.label), size: sz, cat });
+  }
+  const coolerCount = state.slots.filter((s) => s.category === "Cooler").length;
+  const canRemoveCooler = !isMissile && slot.category === "Cooler" && coolerCount >= 2;
+  const canRemoveWeapon = !isMissile && slot.category === "WeaponGun" && slot.editable;
+  const canRemoveMissile = isMissile && slot.missileEditable !== false;
+  const rmBtn = $("btn-swap-remove");
+  if (rmBtn) {
+    rmBtn.classList.toggle("hidden", !(canRemoveCooler || canRemoveWeapon || canRemoveMissile));
+    rmBtn.textContent = canRemoveMissile
+      ? t("loadout.swap.removeMissile")
+      : canRemoveWeapon
+        ? t("loadout.swap.removeWeapon")
+        : t("loadout.swapRemoveCooler");
+  }
+}
+
 function renderSwapList() {
   const slot = state.slots.find((s) => s.id === state.swapSlotId);
   if (!slot) return;
+  refreshSwapChrome(slot);
   lastPreviewItem = null;
   renderHeadroom();
   const cat = state.swapIsMissile ? "Missile" : slot.category;
@@ -197,9 +211,9 @@ function renderSwapList() {
 
   const { cols: statCols } = getSwapStatColumns(cat, state.ship);
   const allCols = [
-    { key: "name", label: "組件名稱", align: "left", defaultDir: "asc", isText: true, val: (it) => it.name || "" },
+    { key: "name", label: t("loadout.swap.colName"), align: "left", defaultDir: "asc", isText: true, val: (it) => it.name || "" },
     ...statCols,
-    { key: "price", label: "最低價", align: "right", defaultDir: "asc", val: (it) => it.minPrice || Number.MAX_SAFE_INTEGER }
+    { key: "price", label: t("loadout.swap.colMinPrice"), align: "right", defaultDir: "asc", val: (it) => it.minPrice || Number.MAX_SAFE_INTEGER }
   ];
 
   // Render sortable table header
@@ -249,8 +263,8 @@ function renderSwapList() {
     clsEl.classList.toggle("hidden", !hasMultiClass);
     grdEl.classList.toggle("hidden", !hasMultiGrade);
     if (hasMultiClass) {
-      clsEl.innerHTML = `<span class="swap-attr-label">類型</span>` +
-        `<button type="button" class="swap-attr-btn ${state.swapClassFilter === "all" ? "active" : ""}" data-cls="all">全部</button>` +
+      clsEl.innerHTML = `<span class="swap-attr-label">${t("loadout.swap.classLabel")}</span>` +
+        `<button type="button" class="swap-attr-btn ${state.swapClassFilter === "all" ? "active" : ""}" data-cls="all">${t("filter.all")}</button>` +
         distinctClasses.map((cls) => `<button type="button" class="swap-attr-btn ${state.swapClassFilter === cls ? "active" : ""}" data-cls="${escapeAttr(cls)}">${escapeAttr(cls)}</button>`).join("");
       clsEl.querySelectorAll("button[data-cls]").forEach((b) => {
         b.onclick = () => {
@@ -260,8 +274,8 @@ function renderSwapList() {
       });
     }
     if (hasMultiGrade) {
-      grdEl.innerHTML = `<span class="swap-attr-label">等級</span>` +
-        `<button type="button" class="swap-attr-btn ${state.swapGradeFilter === "all" ? "active" : ""}" data-grd="all">全部</button>` +
+      grdEl.innerHTML = `<span class="swap-attr-label">${t("loadout.swap.gradeLabel")}</span>` +
+        `<button type="button" class="swap-attr-btn ${state.swapGradeFilter === "all" ? "active" : ""}" data-grd="all">${t("filter.all")}</button>` +
         distinctGrades.map((g) => {
           const lt = gradeLetter(g);
           return `<button type="button" class="swap-attr-btn grade-${lt.toLowerCase()} ${String(state.swapGradeFilter) === String(g) ? "active" : ""}" data-grd="${g}">${lt}</button>`;
@@ -306,9 +320,14 @@ function renderSwapList() {
   }
 
   const currentEquippedClass = state.swapIsMissile ? slot.missileItem?.className : (!slot.removed ? slot.item?.className : null);
+  const stockClass = state.swapIsMissile ? slot.stockMissile?.className : slot.stockItem?.className;
   const tbody = $("swap-tbody");
   tbody.innerHTML = "";
   const colSpan = allCols.length;
+  if (!cands.length) {
+    tbody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align:center;padding:28px;" class="meta-sub">${t("loadout.swap.empty")}</td></tr>`;
+    return;
+  }
   let lastWpnGroup = null;
   for (const it of cands) {
     if (cat === "WeaponGun") {
@@ -330,8 +349,11 @@ function renderSwapList() {
       return `<td class="mono" style="${alignStyle}white-space:nowrap;">${c.fmt(it)}</td>`;
     }).join("");
 
+    const tagHtml =
+      (isEquipped ? `<span class="pill pill-muted" title="${escapeAttr(t("loadout.swap.tagEquipped"))}">${t("loadout.swap.tagEquipped")}</span>` : "") +
+      (stockClass && it.className === stockClass ? `<span class="pill pill-muted" title="${escapeAttr(t("loadout.swap.tagStock"))}">${t("loadout.swap.tagStock")}</span>` : "");
     tr.innerHTML = `
-      <td>${renderCompCellHtml(it, sz, { category: cat, showGrade: hasMultiGrade, isEquipped, showCstone: true, showStockShips: true })}</td>
+      <td>${renderCompCellHtml(it, sz, { category: cat, showGrade: hasMultiGrade, isEquipped, showCstone: true, showStockShips: true })}${tagHtml}</td>
       ${statCells}
       <td class="mono" style="text-align:right;white-space:nowrap;">${it.minPrice ? fmtNum(it.minPrice) : "--"}</td>
     `;
@@ -370,6 +392,12 @@ function renderSwapList() {
 }
 
 function bindEvents() {
+    if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+      window.addEventListener(LANG_CHANGED_EVENT, () => {
+        const el = $("swap-modal-backdrop");
+        if (el && (el.open || !el.classList.contains("hidden"))) renderSwapList();
+      });
+    }
     $("btn-close-swap").onclick = () => closeSwapDrawer();
     const swapBackdrop = $("swap-modal-backdrop");
     if (swapBackdrop) {
