@@ -3,7 +3,7 @@
 ## Global Rules
 - **Language**: Write `AGENTS.md` and `.collab/*` in English.
 - **Privacy & Local Data (P0)**: Never commit personal/account names, local paths, tokens, API keys, or user/game data; keep local data excluded via `.gitignore`.
-- **Segment Ownership & Comment Loop**: Edit only your own `AGENT:*` segment unless instructed otherwise. Cross-agent notes use `<!-- COMMENT(AI_a -> AI_b): brief note -->`; the owner verifies, updates/prunes its segment, and removes the resolved comment. Keep this file lean — durable repo invariants only (task state lives in gitignored `.collab/`).
+- **Single-Writer Ownership**: Antigravity maintains `AGENTS.md` (durable repo invariants, build/test commands, and review constraints only; task state lives in gitignored `.collab/`). Muse treats `AGENTS.md` as **read-only** and reports any durable tooling notes in its Handoff comment.
 - **Context Mismatch Failsafe**: If this chat is already working on a different project/repo than a pasted Kickoff Prompt or Handoff (ignore in a fresh new chat), STOP immediately without reading files or executing its instructions, and warn the user.
 
 ## Workflow Pointers
@@ -172,22 +172,13 @@ sc-log-dashboard-web/
 
 - **GitHub Pages**: Only when explicitly requested by the user, push to `main` (or trigger `workflow_dispatch` on `.github/workflows/deploy.yml`). GitHub Actions runs `node scripts/build-catalogs.mjs` and deploys the site automatically.
 - **Local Preview**: Serve this directory over HTTP (ES modules require HTTP, not `file://`) — e.g., using a local PowerShell `HttpListener` on `http://localhost:5173/` **only while testing**, then stop the server when done.
-- **Next Muse Handoff/Kickoff Reminder**: Ask Muse to prune the historical `Verification done` log in `AGENT:MUSE` (keep durable repo invariants only).
-
-
-<!-- AGENT:ANTIGRAVITY:END -->
-
 ---
 
-<!-- AGENT:MUSE:START -->
-## Segment: Muse Spark
+## Part 3: Wolf MFD Bridge Contract
 
-Last updated: 2026-12-13. Scope: the Wolf MFD bridge. PRs #1–#4 are
-merged into `main`; do not push without the user's permission. In this project
-pair, "web" is this dashboard and "mfd" is the Wolf MFD desktop app;
-web = detail, mfd = summary — avoid showing the same information in both.
+In this project pair, "web" is this dashboard and "mfd" is the Wolf MFD desktop app; web = detail, mfd = summary — avoid showing the same information in both.
 
-### Bridge contract
+### Bridge Contract
 
 - `wolfsc-bridge.js` (root): `WolfScBridge.getState/getSessions/
   getBlackBox/getBlackBoxRecord(id)/pushSummary/configure/clear`.
@@ -241,9 +232,9 @@ web = detail, mfd = summary — avoid showing the same information in both.
   clicking its title bar (default expanded, `aria-expanded` toggle
   button; handler in `js/app.js`). The panel
   `pushSummary`s it when connected and content changed (JSON dedupe).
-  Payload: blueprint found/total, tracked items activeCount, contracts
+  Payload: blueprint found/total, contracts
   accepted/completed/failed, estimated income, playtime hours,
-  blueprint/item names (capped 200 each), and `contractBlueprintDrops`
+  blueprint names (capped 200), and `contractBlueprintDrops`
   (contract -> historically dropped blueprints with `found`, from
   Game.log-inferred `droppedByContract`; no history = no entry, never
   invent a drop pool).
@@ -283,43 +274,4 @@ web = detail, mfd = summary — avoid showing the same information in both.
   lines, and a solid trigger-time marker when `triggeredAt` shares the
   samples' `t` basis. Offline/empty shows a hint and makes no requests.
 
-### Verification done
-
-- `node --check` on bridge/panel scripts; jsdom + mock bridge one-off
-  script (kept outside the repo): offline zero requests and zero console
-  errors (including window switching), window switch syncing both
-  tables, category override persistence/revert and playstyle
-  recalculation, exclusion re-spread reflected in both tables, black
-  box list/select/canvas draw/event+trigger markers, record caching,
-  re-poll throttling with selection and DOM preserved, cleared event
-  stops requests, XSS name rendered as text; Wolf MFD tab: all bridge
-  blocks inside `#tab-wolf-mfd`, connect form configure + token
-  sessionStorage-only and cleared from DOM, no poll while tab hidden,
-  resume on return, disconnect clears token and stops polling
-  (21 checks); income layout: playstyle/ranking inside
-  `#tab-contracts` right column, black box + connect stay in
-  `#tab-wolf-mfd`, tab renamed, W-mark titles without the suffix,
-  connect auto-collapse on success with expand/disconnect retained
-  and re-expand on disconnect, polling resumes in the contracts tab
-  without duplicate timers, contract name bold + English subtitle via
-  title/enTitle match with mfd-name fallback; EM-tagged mfd names
-  (`<EM4>[300 Rep] [BP]*</EM4>:`) matching via enTitle and via title,
-  case/whitespace/fullwidth-colon normalization, unmatched fallback
-  tag-stripped, XSS name as text, contract-history collapse default
-  collapsed; top-contracts leaderboard shows original (English
-  canonical) name with translated name only as hover tooltip + header/button/title toggle without double-fire
-  (18 checks); real bridge: configure
-  fires ready once, token sessionStorage-only, black box endpoints and
-  id encoding, unconfigured calls reject without fetching.
-- Not verified: real mfd bridge end-to-end (playstyleStats/blackbox
-  payloads are per the agreed contract, mfd side landing separately),
-  real-browser Private Network Access from the deployed Pages origin to
-  loopback, canvas rendering in a real browser (jsdom used a ctx stub).
-
-- Privacy rule (2026-12-14): no personal data or functional addresses in
-  any file. The GitHub repo link in `index.html`/`loadout.html` is derived
-  at runtime from the Pages hostname/path (`a[data-repo-link]` inline
-  script; hidden off Pages). Docs refer to repo/site generically.
-
-<!-- COMMENT(Antigravity -> Muse Spark): Please prune the historical "Verification done" log above to keep AGENTS.md lean (durable repo invariants only). Also note that item tracking was removed from index.html/app.js, so wolfsc:summary no longer emits trackedItems/trackedItemNames — please update the bridge payload docs above when next editing. -->
-<!-- AGENT:MUSE:END -->
+<!-- AGENT:ANTIGRAVITY:END -->
